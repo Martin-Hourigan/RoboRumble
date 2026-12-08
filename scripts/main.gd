@@ -13,7 +13,7 @@ const Update = preload("res://scripts/update.gd")
 const SAVE := "user://roborumble.json"
 const W := 960.0
 const H := 540.0
-const HALF := 21.0  # the arena: this far from the middle each way
+const HALF := 63.0  # the arena: this far from the middle each way (3 x 3 the first one)
 
 var rng := RandomNumberGenerator.new()
 var mode := "garage"  # garage, fight, result
@@ -80,7 +80,7 @@ func _world() -> void:
 	e.ambient_light_energy = 0.6
 	e.fog_enabled = true
 	e.fog_light_color = Color(0.5, 0.6, 0.75)
-	e.fog_density = 0.008
+	e.fog_density = 0.004
 	env.environment = e
 	add_child(env)
 	var sun := DirectionalLight3D.new()
@@ -102,7 +102,7 @@ func _world() -> void:
 	fm.mesh = plane
 	var sh := ShaderMaterial.new()
 	var code := Shader.new()
-	code.code = "shader_type spatial;\nrender_mode diffuse_lambert;\nvarying vec3 wp;\nvoid vertex(){ wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }\nvoid fragment(){\n vec2 g = abs(fract(wp.xz / 3.0) - 0.5);\n float line = step(0.485, max(g.x, g.y));\n float inside = step(max(abs(wp.x), abs(wp.z)), 21.0);\n vec3 base = mix(vec3(0.30, 0.31, 0.36), vec3(0.36, 0.37, 0.42), inside);\n ALBEDO = mix(base, vec3(0.55, 0.85, 0.8), line * inside * 0.3);\n ROUGHNESS = 0.9;\n}"
+	code.code = "shader_type spatial;\nrender_mode diffuse_lambert;\nvarying vec3 wp;\nvoid vertex(){ wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }\nvoid fragment(){\n vec2 g = abs(fract(wp.xz / 3.0) - 0.5);\n float line = step(0.485, max(g.x, g.y));\n float inside = step(max(abs(wp.x), abs(wp.z)), 63.0);\n vec3 base = mix(vec3(0.30, 0.31, 0.36), vec3(0.36, 0.37, 0.42), inside);\n ALBEDO = mix(base, vec3(0.55, 0.85, 0.8), line * inside * 0.3);\n ROUGHNESS = 0.9;\n}"
 	sh.shader = code
 	fm.material_override = sh
 	add_child(fm)
@@ -123,14 +123,24 @@ func _world() -> void:
 		wm.material_override = _mat(Color(0.75, 0.55, 0.2))
 		wm.position = Vector3(0, -0.9, 0)
 		wall.add_child(wm)
-	for p in [Vector3(-8, 0, -6), Vector3(8, 0, 6), Vector3(-9, 0, 9), Vector3(9, 0, -9), Vector3(0, 0, -13), Vector3(0, 0, 13)]:
+	var spots := [Vector3(-8, 0, -6), Vector3(8, 0, 6), Vector3(-9, 0, 9), Vector3(9, 0, -9)]
+	var prng := RandomNumberGenerator.new()
+	prng.seed = 7
+	for gx in range(-3, 4):
+		for gz in range(-3, 4):
+			if absi(gx) <= 1 and absi(gz) <= 1:
+				continue
+			spots.append(Vector3(gx * 17.0 + prng.randf_range(-4, 4), 0, gz * 17.0 + prng.randf_range(-4, 4)))
+	for i in spots.size():
+		var p: Vector3 = spots[i]
+		var tall := i >= 4 and i % 5 == 0  # (some towers, to fly round)
 		var pillar := StaticBody3D.new()
 		var pcs := CollisionShape3D.new()
 		var ps := BoxShape3D.new()
-		ps.size = Vector3(2.2, 5, 2.2)
+		ps.size = Vector3(2.2, 5, 2.2) if not tall else Vector3(4.0, 14.0, 4.0)
 		pcs.shape = ps
 		pillar.add_child(pcs)
-		pillar.position = p + Vector3(0, 2.5, 0)
+		pillar.position = p + Vector3(0, ps.size.y * 0.5, 0)
 		var pm := MeshInstance3D.new()
 		var pb := BoxMesh.new()
 		pb.size = ps.size
@@ -139,10 +149,10 @@ func _world() -> void:
 		pillar.add_child(pm)
 		var cap := MeshInstance3D.new()
 		var cb := BoxMesh.new()
-		cb.size = Vector3(2.6, 0.4, 2.6)
+		cb.size = Vector3(ps.size.x + 0.4, 0.4, ps.size.z + 0.4)
 		cap.mesh = cb
 		cap.material_override = _mat(Color(0.85, 0.35, 0.25))
-		cap.position = Vector3(0, 2.6, 0)
+		cap.position = Vector3(0, ps.size.y * 0.5 + 0.1, 0)
 		pillar.add_child(cap)
 		add_child(pillar)
 
@@ -232,6 +242,18 @@ func _clear_fight() -> void:
 			m.queue_free()
 	me = null
 	foe = null
+
+
+## Something of the other one's coming at m (inside a second and a half)?
+func incoming(m) -> bool:
+	for s in shots:
+		if s.owner == m:
+			continue
+		var to: Vector3 = m.global_position + Vector3(0, 1.5, 0) - s.pos
+		var closing: float = to.dot(s.vel.normalized())
+		if closing > 0.0 and closing < s.vel.length() * 1.5 and (to - s.vel.normalized() * closing).length() < 2.5:
+			return true
+	return false
 
 
 ## A gun goes off: a shell (or a burst round, or a cannon round), a missile
@@ -354,7 +376,9 @@ func _physics_process(dt: float) -> void:
 ## In pieces: every part of it flies off on its own, burning.
 func _blow_apart(m) -> void:
 	var at: Vector3 = m.global_position + Vector3(0, 1.5, 0)
-	_flash(at, Color(1.0, 0.6, 0.25), 3.0)
+	_flash(at, Color(1.0, 0.6, 0.25), 4.5)
+	_flash(at + Vector3(0.8, 0.6, 0), Color(1.0, 0.85, 0.4), 3.0)
+	_flash(at + Vector3(-0.7, -0.3, 0.5), Color(1.0, 0.4, 0.2), 3.5)
 	_sparks(at, m.cols[2], 40)
 	var pieces := []
 	for n in m.visual.find_children("*", "MeshInstance3D", true, false):
@@ -388,8 +412,8 @@ func _flash(at: Vector3, col: Color, size: float) -> void:
 	var sm := SphereMesh.new()
 	sm.radius = 0.5
 	sm.height = 1.0
-	sm.radial_segments = 8
-	sm.rings = 4
+	sm.radial_segments = 6  # (faceted, the old way)
+	sm.rings = 3
 	mi.mesh = sm
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(col, 0.8)
@@ -462,8 +486,19 @@ func _camera(dt: float) -> void:
 	var sep := a.distance_to(b)
 	var ang := fight_t * 0.12
 	var want := mid + Vector3(sin(ang), 0, cos(ang)) * (7.0 + sep * 0.55) + Vector3(0, 3.5 + sep * 0.22, 0)
-	cam.position = cam.position.lerp(want, minf(1.0, dt * 2.0))
-	cam.look_at(mid + Vector3(0, 1.5, 0), Vector3.UP)
+	# (a pillar in the way: come in front of it)
+	var look := mid + Vector3(0, 1.5, 0)
+	var q := PhysicsRayQueryParameters3D.create(look, want)
+	var ex := []
+	for m in [me, foe]:
+		if m != null and is_instance_valid(m):
+			ex.append(m.get_rid())
+	q.exclude = ex
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		want = hit.position + (look - want).normalized() * 0.8
+	cam.position = cam.position.lerp(want, minf(1.0, dt * 3.0))
+	cam.look_at(look, Vector3.UP)
 
 
 # ── Taps ─────────────────────────────────────────────────────────────────────
@@ -594,6 +629,8 @@ func _draw_fight(ci: CanvasItem) -> void:
 		txt(ci, Vector2(x, 12), nm, m.cols[2].lightened(0.2), 20)
 		ci.draw_rect(Rect2(x, 40, 400, 16), Color(0.1, 0.1, 0.15, 0.85))
 		ci.draw_rect(Rect2(x, 40, 400 * clampf(m.hp / m.max_hp, 0.0, 1.0), 16), Color(0.4, 0.9, 0.5) if k == 0 else Color(0.95, 0.45, 0.35))
+		ci.draw_rect(Rect2(x, 60, 400, 8), Color(0.1, 0.1, 0.15, 0.85))  # energy (the fuel cells)
+		ci.draw_rect(Rect2(x, 60, 400 * clampf(m.energy / m.max_energy, 0.0, 1.0), 8), Color(0.4, 0.7, 1.0))
 	if mode == "fight":
 		panel(ci, fast_rect(), Color(0.2, 0.25, 0.35, 0.9), Color(0.5, 0.6, 0.75))
 		mid(ci, fast_rect().get_center().x, fast_rect().position.y + 11, "x2" if fast else ">>", Color(1, 1, 1), 22)

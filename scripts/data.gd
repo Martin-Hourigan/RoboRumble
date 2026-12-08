@@ -3,11 +3,11 @@ extends RefCounted
 
 ## How it gets about.
 const LEGS := {
-	"skate": {"name": "SKATE LEGS", "speed": 13.0, "accel": 22.0, "armour": 120, "mass": 1.0, "dash": true,
-		"about": "PEDAL-FOOTED LEGS ON BOOSTERS. FAST, DODGES"},
-	"tread": {"name": "TANK TREADS", "speed": 6.5, "accel": 10.0, "armour": 260, "mass": 1.6, "dash": false,
-		"about": "SLOW AND HEAVY. TAKES A BEATING"},
-	"hover": {"name": "HOVER BASE", "speed": 10.0, "accel": 14.0, "armour": 160, "mass": 1.1, "dash": false,
+	"skate": {"name": "SKATE LEGS", "speed": 13.0, "accel": 22.0, "armour": 120, "mass": 1.0, "dash": true, "fly": 1.0,
+		"about": "SLIM LEGS ON THRUSTERS. FAST, FLIES, DODGES"},
+	"tread": {"name": "TANK TREADS", "speed": 6.5, "accel": 10.0, "armour": 260, "mass": 1.6, "dash": false, "fly": 0.0,
+		"about": "SLOW AND HEAVY. TAKES A BEATING. CAN'T FLY"},
+	"hover": {"name": "HOVER BASE", "speed": 10.0, "accel": 14.0, "armour": 160, "mass": 1.1, "dash": true, "fly": 0.8,
 		"about": "FLOATS ON THRUSTERS. SLIDES SIDEWAYS"},
 }
 ## The body: how much it takes.
@@ -35,6 +35,12 @@ const SHOULDER := {
 	"none": {"name": "NOTHING", "kind": "none"},
 }
 ## Paint: main, second, the glow of its eyes and thrusters.
+## Energy (the fuel cells): flying, dashes, jumps and lasers all draw on it;
+## it charges back when they ease off.
+const ENERGY := {"light": 120.0, "medium": 100.0, "heavy": 85.0}
+const COST := {"fly": 20.0, "dash": 28.0, "jump": 18.0, "laser": 30.0}
+const RECHARGE := 16.0
+
 const SCHEMES := [
 	["e4e6ec", "c63a32", "5ef0c8"],
 	["3a5ab4", "e8c440", "ff7040"],

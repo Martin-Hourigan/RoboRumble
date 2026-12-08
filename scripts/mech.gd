@@ -23,6 +23,14 @@ var strafe_t := 0.0
 var dash_t := 2.0
 var phase := 0.0
 var aim_k := 1.0
+var energy := 100.0
+var max_energy := 100.0
+var flying := false
+var alt_want := 6.0
+var fly_t := 3.0
+var dash_cd := 0.0
+var thrust := 0.3  # (the flames: how hard the thrusters are going)
+var flare := 0.0  # (a dash: a burst of flame)
 var cols: Array = []
 var _mats := {}
 var rng := RandomNumberGenerator.new()
@@ -36,6 +44,8 @@ func setup(b: Dictionary, seed_value: int) -> void:
 	max_hp = (core.hp + legs.armour) * 2.5  # (long enough to watch)
 	hp = max_hp
 	aim_k = Data.HEADS[b.head].aim
+	max_energy = Data.ENERGY[b.core]
+	energy = max_energy
 	mass = 40.0 * legs.mass * core.mass
 	axis_lock_angular_x = true
 	axis_lock_angular_z = true
@@ -115,6 +125,39 @@ func cyl(parent: Node3D, r: float, h: float, at: Vector3, c: Color, rot := Vecto
 	return mi
 
 
+## A pyramid (four-sided): thrusters, and the fire out of them.
+func pyr(parent: Node3D, r: float, h: float, at: Vector3, c: Color, rot := Vector3.ZERO, glow := false, tip_up := true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0 if tip_up else r
+	cm.bottom_radius = r if tip_up else 0.0
+	cm.height = h
+	cm.radial_segments = 4
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = _mat(c, glow)
+	mi.position = at
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+
+## A thruster: a pyramid nozzle pointing back (along +z, tipped by tilt), fire
+## coming out of it.
+func thruster(parent: Node3D, at: Vector3, size: float, tilt: float) -> void:
+	var holder := Node3D.new()
+	holder.position = at
+	holder.rotation = Vector3(PI * 0.5 + tilt, 0, 0)  # (its axis: back, and down by tilt)
+	parent.add_child(holder)
+	pyr(holder, size * 0.5, size, Vector3(0, size * 0.1, 0), Color(0.25, 0.25, 0.3), Vector3.ZERO, false, false)  # the nozzle, wide end out the back
+	var fire := Node3D.new()
+	fire.position = Vector3(0, size * 0.6, 0)
+	holder.add_child(fire)
+	pyr(fire, size * 0.42, size * 1.4, Vector3(0, size * 0.7, 0), Color(1.0, 0.55, 0.15), Vector3.ZERO, true)
+	pyr(fire, size * 0.25, size * 0.9, Vector3(0, size * 0.45, 0), Color(1.0, 0.95, 0.6), Vector3.ZERO, true)
+	flames.append(fire)
+
+
 ## The legs (or treads, or a hover skirt); where the core sits on them.
 func _build_legs(kind: String) -> float:
 	var a: Color = cols[0]
@@ -127,15 +170,35 @@ func _build_legs(kind: String) -> float:
 				var hipj := Node3D.new()
 				hipj.position = Vector3(0.38 * side, 1.55, 0)
 				visual.add_child(hipj)
-				box(hipj, Vector3(0.36, 0.8, 0.42), Vector3(0, -0.4, 0), a)  # thigh
+				var thigh := MeshInstance3D.new()  # the thigh: a squared-off taper
+				var tm := CylinderMesh.new()
+				tm.top_radius = 0.3
+				tm.bottom_radius = 0.22
+				tm.height = 0.8
+				tm.radial_segments = 4
+				tm.rings = 1
+				thigh.mesh = tm
+				thigh.material_override = _mat(a)
+				thigh.position = Vector3(0, -0.4, 0)
+				thigh.rotation.y = PI * 0.25
+				hipj.add_child(thigh)
 				var knee := Node3D.new()
 				knee.position = Vector3(0, -0.8, 0)
 				hipj.add_child(knee)
-				box(knee, Vector3(0.44, 0.75, 0.55), Vector3(0, -0.36, 0.05), a.darkened(0.08))  # shin
-				box(knee, Vector3(0.3, 0.3, 0.22), Vector3(0, -0.2, 0.38), b)  # a booster on the calf
-				var fl := cyl(knee, 0.08, 0.35, Vector3(0, -0.2, 0.62), cols[2], Vector3(PI * 0.5, 0, 0), true)
-				flames.append(fl)
-				wedge(knee, Vector3(0.32, 0.22, 0.95), Vector3(0, -0.78, -0.2), dark, Vector3(-PI * 0.5, 0, 0))  # the pointed foot
+				var shin := MeshInstance3D.new()  # the shin: slimming down to a narrow tip (no foot - they skate on it)
+				var sm := CylinderMesh.new()
+				sm.top_radius = 0.27
+				sm.bottom_radius = 0.07
+				sm.height = 0.95
+				sm.radial_segments = 4
+				sm.rings = 1
+				shin.mesh = sm
+				shin.material_override = _mat(a.darkened(0.08))
+				shin.position = Vector3(0, -0.47, 0)
+				shin.rotation.y = PI * 0.25
+				knee.add_child(shin)
+				box(knee, Vector3(0.3, 0.22, 0.2), Vector3(0, -0.1, 0.25), b)  # the thruster mount
+				thruster(knee, Vector3(0, -0.15, 0.36), 0.3, 0.6)
 				leg_pivots.append([hipj, knee, side])
 			return 1.8
 		"tread":
@@ -170,6 +233,10 @@ func _build_core(b: Dictionary, hip: float) -> float:
 	if b.core == "heavy":
 		box(visual, Vector3(w + 0.2, 0.3, 1.1), Vector3(0, cy + h * 0.45, 0), c2)
 	wedge(visual, Vector3(w * 0.9, 0.35, 0.9), Vector3(0, cy - h * 0.5 - 0.1, 0), c2, Vector3(PI, 0, 0))  # the waist
+	# the thrusters on its back
+	box(visual, Vector3(w * 0.7, h * 0.5, 0.3), Vector3(0, cy + h * 0.1, 0.62), c2)  # the backpack
+	for side in [-1, 1]:
+		thruster(visual, Vector3(w * 0.22 * side, cy + h * 0.05, 0.85), 0.45, 0.35)
 	# shoulders and arms
 	for side in [-1, 1]:
 		var sx: float = (w * 0.5 + 0.32) * side
@@ -273,18 +340,49 @@ func think(dt: float) -> void:
 	var gap := dist - liked_range()
 	want += fwd * clampf(gap * 0.6, -1.0, 1.0) * legs.speed
 	var p := global_position
-	if absf(p.x) > 19.0 or absf(p.z) > 19.0:  # (back from the walls)
+	var edge: float = (arena.HALF if arena != null else 21.0) - 4.0
+	if absf(p.x) > edge or absf(p.z) > edge:  # (back from the walls)
 		want += -Vector3(p.x, 0, p.z).normalized() * legs.speed
 	if want.length() > legs.speed:
 		want = want.normalized() * legs.speed
 	var v := Vector3(linear_velocity.x, 0, linear_velocity.z)
-	var push: Vector3 = (want - v) * legs.accel * mass * (0.6 if build_data.legs == "hover" else 1.0)
+	var push: Vector3 = (want - v) * legs.accel * mass * (0.6 if build_data.legs == "hover" else 1.0) * (0.7 if flying else 1.0)
 	apply_central_force(push)
-	if legs.dash:  # skaters: a boost aside now and then
+	# energy: charging back (faster on the ground, not while flying)
+	var grounded := global_position.y < 0.6
+	if not flying:
+		energy = minf(max_energy, energy + Data.RECHARGE * (1.3 if grounded else 0.7) * dt)
+	# up into the air (skates, hover): while there's energy; down when it's low
+	fly_t -= dt
+	if legs.fly > 0.0:
+		if not flying and fly_t <= 0.0 and energy > max_energy * 0.6:
+			flying = true
+			alt_want = rng.randf_range(3.0, 9.0) * legs.fly
+			apply_central_impulse(Vector3.UP * 6.0 * mass)
+		if flying:
+			energy -= Data.COST.fly * dt
+			var lift: float = (9.8 + (alt_want - global_position.y) * 3.0 - linear_velocity.y * 2.5) * mass
+			apply_central_force(Vector3(0, maxf(0.0, lift), 0))
+			if energy < max_energy * 0.15:
+				flying = false
+				fly_t = rng.randf_range(2.0, 5.0)
+	elif grounded and fly_t <= 0.0 and energy > Data.COST.jump * 2.0:  # treads: a hop now and then
+		fly_t = rng.randf_range(3.0, 6.0)
+		energy -= Data.COST.jump
+		apply_central_impulse(Vector3.UP * 5.0 * mass)
+	thrust = 1.0 if flying else (0.55 if grounded and v.length() > 3.0 else 0.3)
+	# dodging: something of theirs coming at it - a dash aside (or now and then anyway)
+	dash_cd = maxf(0.0, dash_cd - dt)
+	flare = maxf(0.0, flare - dt)
+	if legs.dash and dash_cd <= 0.0 and energy > Data.COST.dash:
+		var incoming: bool = arena != null and arena.incoming(self)
 		dash_t -= dt
-		if dash_t <= 0.0:
-			dash_t = rng.randf_range(1.8, 3.5)
-			apply_central_impulse(side * strafe * 9.0 * mass)
+		if incoming or dash_t <= 0.0:
+			dash_t = rng.randf_range(2.5, 5.0)
+			dash_cd = 0.8
+			energy -= Data.COST.dash
+			flare = 0.3
+			apply_central_impulse((side * strafe + Vector3(0, 0.15, 0)) * 10.0 * mass)
 	# face them
 	var yaw := atan2(-fwd.x, -fwd.z)
 	var e := wrapf(yaw - rotation.y, -PI, PI)
@@ -293,6 +391,10 @@ func think(dt: float) -> void:
 	for g in guns:
 		g.cd -= dt
 		if g.cd <= 0.0 and dist < g.def.range * 1.15:
+			if g.def.kind == "beam":  # (a laser draws on the energy)
+				if energy < Data.COST.laser:
+					continue
+				energy -= Data.COST.laser
 			arena.fire(self, g)
 			if g.def.has("burst"):
 				g.left -= 1
@@ -327,5 +429,7 @@ func _process(dt: float) -> void:
 		g.scale = Vector3.ONE * (1.0 + 0.15 * sin(t * 30.0 + g.position.x * 5.0))
 	if build_data.get("legs", "") == "hover":
 		visual.position.y = 0.12 + sin(t * 3.0) * 0.06
-	for f in flames:
-		f.scale = Vector3(1, 1.0 + 0.5 * sin(t * 40.0), 1)
+	var power := thrust + flare * 3.0
+	for f in flames:  # the fire out of the thrusters: as hard as they're going, flickering
+		var fl := power * (0.85 + 0.3 * sin(t * 45.0 + f.get_instance_id() % 7))
+		f.scale = Vector3(0.6 + power * 0.4, fl, 0.6 + power * 0.4)

@@ -42,3 +42,11 @@ An original game; no names, looks or parts lifted from any existing robot-battle
   - Shots fly (shells drop; missiles rise then home; lasers are instant beams; cannon rounds splash). Hits shove.
   - HP = (core + legs armour) x 2.5. At 0 it blows apart: every mesh becomes a physics piece.
   - Wins and losses are kept. UPDATE button. Test: tests/robo.gd (parts, fight).
+
+### v0.2 (Martin, 2026-12-08)
+- **Skate legs:** slim, tapering to a narrow tip, no foot. Pyramid thrusters with fire jets on the legs, plus two on a backpack.
+- **Flight:** skate and hover can fly (lift to a wanted height 3-9 m), coming down when energy runs low. Treads only hop.
+- **Dashes:** mechs dodge incoming shots (arena.incoming: a shot heading at them within 1.5 s) or dash now and then.
+- **ENERGY (fuel cells):** core-based capacity (light 120, medium 100, heavy 85). Costs: flying 20/s, dash 28, hop 18, laser shot 30. It recharges 16/s (faster on the ground). Bars under the HP bars.
+- **Arena:** HALF 63 (3x3 the floor area), with a grid of pillars and some 14 m towers. The start distance is unchanged. The camera pulls in front of pillars.
+- **Explosions:** faceted low-poly (6x3) blobs, three per wreck.
