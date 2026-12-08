@@ -1,0 +1,712 @@
+extends Node3D
+## ROBO RUMBLE: build a mech in the garage (cycle its parts: legs, core,
+## head, a gun in each hand, the shoulder, its paint), then send it into the
+## arena against a rival built at random. They fight it out on their own;
+## you watch. Shots really fly - shells, machine-gun bursts, laser beams,
+## homing missiles, cannon rounds - and a mech that's had enough blows apart
+## into its pieces.
+
+const Data = preload("res://scripts/data.gd")
+const Mech = preload("res://scripts/mech.gd")
+const UI = preload("res://scripts/ui.gd")
+const Update = preload("res://scripts/update.gd")
+const SAVE := "user://roborumble.json"
+const W := 960.0
+const H := 540.0
+const HALF := 21.0  # the arena: this far from the middle each way
+
+var rng := RandomNumberGenerator.new()
+var mode := "garage"  # garage, fight, result
+var build: Dictionary = {}
+var wins := 0
+var losses := 0
+var me  # (mechs)
+var foe
+var shots: Array = []  # {node, pos, vel, def, owner, life, homing}
+var bits: Array = []  # [node, vel, life] - sparks, flashes
+var beams: Array = []  # [node, life]
+var debris: Array = []
+var turn := 0.0
+var cam: Camera3D
+var ui: Control
+var fast := false
+var fight_t := 0.0
+var result := ""
+var end_wait := 0.0
+var _font: Font
+var _mats := {}
+# updates
+var http: HTTPRequest
+var download: HTTPRequest
+var update_state := ""
+var update_tag := ""
+var update_url := ""
+var update_page := ""
+var update_asked := false
+var update_note := 0.0
+
+
+func _ready() -> void:
+	rng.randomize()
+	_world()
+	cam = Camera3D.new()
+	cam.fov = 50.0
+	add_child(cam)
+	cam.make_current()
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	ui = UI.new()
+	ui.paint = _draw_ui
+	layer.add_child(ui)
+	_load()
+	_garage()
+	if FileAccess.file_exists(Update.APK):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(Update.APK))
+	if OS.has_feature("mobile"):
+		_check_update()
+	if "--fight" in OS.get_cmdline_args():  # (screenshots: straight into one)
+		_fight()
+
+
+## The arena: a floor with a grid, a low wall round it, pillars to hide
+## behind, a sky, the sun.
+func _world() -> void:
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_COLOR
+	e.background_color = Color(0.42, 0.55, 0.72)
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.55, 0.58, 0.68)
+	e.ambient_light_energy = 0.6
+	e.fog_enabled = true
+	e.fog_light_color = Color(0.5, 0.6, 0.75)
+	e.fog_density = 0.008
+	env.environment = e
+	add_child(env)
+	var sun := DirectionalLight3D.new()
+	sun.rotation = Vector3(deg_to_rad(-55), deg_to_rad(35), 0)
+	sun.light_energy = 1.1
+	sun.shadow_enabled = true
+	add_child(sun)
+	var floor_body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var shp := BoxShape3D.new()
+	shp.size = Vector3(HALF * 2 + 20, 1, HALF * 2 + 20)
+	cs.shape = shp
+	cs.position = Vector3(0, -0.5, 0)
+	floor_body.add_child(cs)
+	add_child(floor_body)
+	var fm := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(HALF * 2 + 20, HALF * 2 + 20)
+	fm.mesh = plane
+	var sh := ShaderMaterial.new()
+	var code := Shader.new()
+	code.code = "shader_type spatial;\nrender_mode diffuse_lambert;\nvarying vec3 wp;\nvoid vertex(){ wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }\nvoid fragment(){\n vec2 g = abs(fract(wp.xz / 3.0) - 0.5);\n float line = step(0.485, max(g.x, g.y));\n float inside = step(max(abs(wp.x), abs(wp.z)), 21.0);\n vec3 base = mix(vec3(0.30, 0.31, 0.36), vec3(0.36, 0.37, 0.42), inside);\n ALBEDO = mix(base, vec3(0.55, 0.85, 0.8), line * inside * 0.3);\n ROUGHNESS = 0.9;\n}"
+	sh.shader = code
+	fm.material_override = sh
+	add_child(fm)
+	for side in 4:  # the walls round it
+		var wall := StaticBody3D.new()
+		var wcs := CollisionShape3D.new()
+		var ws := BoxShape3D.new()
+		var along := side < 2
+		ws.size = Vector3(HALF * 2 + 2, 3, 1) if along else Vector3(1, 3, HALF * 2 + 2)
+		wcs.shape = ws
+		wall.add_child(wcs)
+		wall.position = Vector3(0, 1.5, (HALF + 0.5) * (1 if side == 0 else -1)) if along else Vector3((HALF + 0.5) * (1 if side == 2 else -1), 1.5, 0)
+		add_child(wall)
+		var wm := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(ws.size.x, 1.2, ws.size.z)
+		wm.mesh = bm
+		wm.material_override = _mat(Color(0.75, 0.55, 0.2))
+		wm.position = Vector3(0, -0.9, 0)
+		wall.add_child(wm)
+	for p in [Vector3(-8, 0, -6), Vector3(8, 0, 6), Vector3(-9, 0, 9), Vector3(9, 0, -9), Vector3(0, 0, -13), Vector3(0, 0, 13)]:
+		var pillar := StaticBody3D.new()
+		var pcs := CollisionShape3D.new()
+		var ps := BoxShape3D.new()
+		ps.size = Vector3(2.2, 5, 2.2)
+		pcs.shape = ps
+		pillar.add_child(pcs)
+		pillar.position = p + Vector3(0, 2.5, 0)
+		var pm := MeshInstance3D.new()
+		var pb := BoxMesh.new()
+		pb.size = ps.size
+		pm.mesh = pb
+		pm.material_override = _mat(Color(0.5, 0.52, 0.6))
+		pillar.add_child(pm)
+		var cap := MeshInstance3D.new()
+		var cb := BoxMesh.new()
+		cb.size = Vector3(2.6, 0.4, 2.6)
+		cap.mesh = cb
+		cap.material_override = _mat(Color(0.85, 0.35, 0.25))
+		cap.position = Vector3(0, 2.6, 0)
+		pillar.add_child(cap)
+		add_child(pillar)
+
+
+func _mat(c: Color, glow := false) -> StandardMaterial3D:
+	var key := c.to_html() + ("g" if glow else "")
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = c
+		m.roughness = 0.85
+		if glow:
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_mats[key] = m
+	return _mats[key]
+
+
+# ── The garage ───────────────────────────────────────────────────────────────
+
+func _garage() -> void:
+	_clear_fight()
+	mode = "garage"
+	me = _spawn(build, Vector3(0, 0.05, 0))
+	me.freeze = true
+	Engine.time_scale = 1.0
+
+
+func _spawn(b: Dictionary, at: Vector3):
+	var m = Mech.new()
+	m.setup(b, rng.randi())
+	m.position = at
+	add_child(m)
+	return m
+
+
+func cycle(slot: String, step: int) -> void:
+	var opts := Data.options(slot)
+	var at := opts.find(build[slot])
+	build[slot] = opts[(at + step + opts.size()) % opts.size()]
+	if me != null:
+		me.queue_free()
+	me = _spawn(build, Vector3(0, 0.05, 0))
+	me.freeze = true
+	me.rotation.y = turn
+	_save()
+
+
+# ── A fight ──────────────────────────────────────────────────────────────────
+
+func _fight() -> void:
+	_clear_fight()
+	if me != null:
+		me.queue_free()
+	var rival := Data.random_build(rng)
+	me = _spawn(build, Vector3(0, 0.1, 14))
+	foe = _spawn(rival, Vector3(0, 0.1, -14))
+	foe.rotation.y = PI
+	for m in [me, foe]:
+		m.arena = self
+	me.target = foe
+	foe.target = me
+	mode = "fight"
+	fight_t = 0.0
+	fast = false
+	result = ""
+	Engine.time_scale = 1.0
+
+
+func _clear_fight() -> void:
+	for s in shots:
+		if is_instance_valid(s.node):
+			s.node.queue_free()
+	shots.clear()
+	for b in bits:
+		if is_instance_valid(b[0]):
+			b[0].queue_free()
+	bits.clear()
+	for b in beams:
+		if is_instance_valid(b[0]):
+			b[0].queue_free()
+	beams.clear()
+	for d in debris:
+		if is_instance_valid(d):
+			d.queue_free()
+	debris.clear()
+	for m in [me, foe]:
+		if m != null and is_instance_valid(m):
+			m.queue_free()
+	me = null
+	foe = null
+
+
+## A gun goes off: a shell (or a burst round, or a cannon round), a missile
+## salvo, a beam.
+func fire(m, g: Dictionary) -> void:
+	var d: Dictionary = g.def
+	var from: Vector3 = g.muzzle.global_position
+	var t = m.target
+	var aim: Vector3 = t.global_position + Vector3(0, 1.6, 0)
+	var err: float = d.get("spread", 0.03) / m.aim_k
+	match d.kind:
+		"beam":
+			var dir: Vector3 = (aim - from).normalized().rotated(Vector3.UP, rng.randfn(0.0, err)).rotated(Vector3.RIGHT, rng.randfn(0.0, err))
+			var to: Vector3 = from + dir * d.range
+			var hit := _ray(from, to, m)
+			var end: Vector3 = hit.position if not hit.is_empty() else to
+			_beam(from, end, m.cols[2])
+			if not hit.is_empty():
+				_impact(hit, d.damage, dir, m.cols[2])
+		"missile":
+			for k in d.salvo:
+				var v: Vector3 = (Vector3(0, 1, 0) * 8.0 + (aim - from).normalized() * d.speed * 0.4 + Vector3(rng.randf_range(-4, 4), 0, rng.randf_range(-4, 4)))
+				_shell(m, from, v, d, 3.5, true)
+		_:
+			var travel: float = from.distance_to(aim) / d.speed
+			var lead: Vector3 = aim + t.linear_velocity * travel * 0.8
+			var dir2: Vector3 = (lead - from).normalized().rotated(Vector3.UP, rng.randfn(0.0, err)).rotated(Vector3.RIGHT, rng.randfn(0.0, err))
+			_shell(m, from, dir2 * d.speed, d, 2.0, false)
+	_flash(from, m.cols[2], 0.25 if d.kind != "cannon" else 0.6)
+
+
+func _shell(owner, from: Vector3, vel: Vector3, d: Dictionary, life: float, homing: bool) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	var big: bool = d.kind == "cannon"
+	bm.size = Vector3(0.18, 0.18, 0.6) if not homing else Vector3(0.2, 0.2, 0.5)
+	if big:
+		bm.size = Vector3(0.35, 0.35, 0.7)
+	if d.get("burst", 0) > 0:
+		bm.size = Vector3(0.1, 0.1, 0.5)
+	mi.mesh = bm
+	mi.material_override = _mat(owner.cols[2] if not homing else Color(0.95, 0.95, 0.9), true)
+	mi.position = from
+	add_child(mi)
+	shots.append({"node": mi, "pos": from, "vel": vel, "def": d, "owner": owner, "life": life, "homing": homing})
+
+
+func _ray(a: Vector3, b: Vector3, owner) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(a, b)
+	q.exclude = [owner.get_rid()]
+	return get_world_3d().direct_space_state.intersect_ray(q)
+
+
+func _impact(hit: Dictionary, dmg: float, dir: Vector3, col: Color) -> void:
+	var c = hit.collider
+	if c != null and c.has_method("hurt"):
+		c.hurt(dmg, dir * dmg * 0.35)
+	_sparks(hit.position, col, 6 + int(dmg / 10.0))
+
+
+func _physics_process(dt: float) -> void:
+	if mode == "garage":
+		return
+	fight_t += dt
+	for m in [me, foe]:
+		if m != null and is_instance_valid(m):
+			m.think(dt)
+	# the shots in the air
+	for s in shots.duplicate():
+		if s.homing and s.life < 3.2 and is_instance_valid(s.owner.target):  # missiles: up, then turning onto them
+			var want: Vector3 = (s.owner.target.global_position + Vector3(0, 1.5, 0) - s.pos).normalized() * s.def.speed
+			s.vel = s.vel.lerp(want, minf(1.0, dt * 2.5))
+		elif not s.homing:
+			s.vel.y -= 2.0 * dt
+		var nxt: Vector3 = s.pos + s.vel * dt
+		var hit := _ray(s.pos, nxt, s.owner)
+		s.life -= dt
+		if not hit.is_empty() or s.life <= 0.0 or nxt.y < 0.0:
+			if not hit.is_empty():
+				_impact(hit, s.def.damage, s.vel.normalized(), s.owner.cols[2])
+				if s.def.kind == "cannon":  # a blast: everything near it too
+					for m in [me, foe]:
+						if is_instance_valid(m) and m != hit.collider and m.global_position.distance_to(hit.position) < s.def.splash:
+							m.hurt(s.def.damage * 0.4, (m.global_position - hit.position).normalized() * 30.0)
+					_flash(hit.position, Color(1.0, 0.7, 0.3), 1.2)
+			elif nxt.y < 0.0:
+				_sparks(Vector3(nxt.x, 0.1, nxt.z), Color(0.8, 0.75, 0.6), 4)
+			s.node.queue_free()
+			shots.erase(s)
+			continue
+		s.pos = nxt
+		s.node.position = nxt
+		if s.vel.length() > 0.1:
+			s.node.look_at(nxt + s.vel, Vector3.UP)
+	# a mech that's had enough: it blows apart
+	if mode == "fight":
+		for m in [me, foe]:
+			if is_instance_valid(m) and not m.alive and not m.has_meta("blown"):
+				m.set_meta("blown", true)
+				_blow_apart(m)
+				result = "win" if m == foe else "lose"
+				if result == "win":
+					wins += 1
+				else:
+					losses += 1
+				_save()
+				mode = "result"
+				end_wait = 1.5
+		if fight_t > 90.0 and mode == "fight":  # (a draw on time: whoever's taken less)
+			var mine: float = me.hp / me.max_hp
+			var theirs: float = foe.hp / foe.max_hp
+			foe.alive = mine < theirs
+			me.alive = not foe.alive
+			if not foe.alive:
+				foe.hp = 0
+			else:
+				me.hp = 0
+
+
+## In pieces: every part of it flies off on its own, burning.
+func _blow_apart(m) -> void:
+	var at: Vector3 = m.global_position + Vector3(0, 1.5, 0)
+	_flash(at, Color(1.0, 0.6, 0.25), 3.0)
+	_sparks(at, m.cols[2], 40)
+	var pieces := []
+	for n in m.visual.find_children("*", "MeshInstance3D", true, false):
+		pieces.append(n)
+	for mi in pieces:
+		var gt: Transform3D = mi.global_transform
+		var body := RigidBody3D.new()
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		var aabb: AABB = mi.get_aabb()
+		bs.size = (aabb.size * gt.basis.get_scale()).clamp(Vector3(0.1, 0.1, 0.1), Vector3(3, 3, 3))
+		cs.shape = bs
+		body.add_child(cs)
+		body.mass = 2.0
+		add_child(body)
+		body.global_transform = Transform3D(gt.basis.orthonormalized(), gt.origin)
+		mi.get_parent().remove_child(mi)
+		mi.transform = Transform3D(Basis.IDENTITY.scaled(gt.basis.get_scale()), Vector3.ZERO)
+		body.add_child(mi)
+		var out: Vector3 = (gt.origin - at).normalized()
+		body.linear_velocity = m.linear_velocity + (out + Vector3(0, 0.8, 0)) * rng.randf_range(5.0, 12.0)
+		body.angular_velocity = Vector3(rng.randf_range(-8, 8), rng.randf_range(-8, 8), rng.randf_range(-8, 8))
+		debris.append(body)
+	m.visible = false
+	m.collision_layer = 0
+	m.freeze = true
+
+
+func _flash(at: Vector3, col: Color, size: float) -> void:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sm.radial_segments = 8
+	sm.rings = 4
+	mi.mesh = sm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(col, 0.8)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mi.material_override = m
+	mi.position = at
+	mi.scale = Vector3.ONE * size
+	add_child(mi)
+	bits.append([mi, Vector3.ZERO, 0.18, size])
+
+
+func _sparks(at: Vector3, col: Color, n: int) -> void:
+	for k in n:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.12, 0.12, 0.12)
+		mi.mesh = bm
+		mi.material_override = _mat(col.lightened(rng.randf_range(0.0, 0.4)), true)
+		mi.position = at
+		add_child(mi)
+		bits.append([mi, Vector3(rng.randf_range(-1, 1), rng.randf_range(0.2, 1.4), rng.randf_range(-1, 1)) * rng.randf_range(3.0, 9.0), rng.randf_range(0.3, 0.7), 0.0])
+
+
+func _beam(a: Vector3, b: Vector3, col: Color) -> void:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	var len := a.distance_to(b)
+	bm.size = Vector3(0.14, 0.14, len)
+	mi.mesh = bm
+	mi.material_override = _mat(col.lightened(0.3), true)
+	add_child(mi)
+	mi.global_position = (a + b) * 0.5
+	mi.look_at(b, Vector3.UP)
+	beams.append([mi, 0.15])
+
+
+func _process(dt: float) -> void:
+	update_note -= dt
+	end_wait = maxf(0.0, end_wait - dt)
+	for b in bits.duplicate():
+		b[2] -= dt
+		if b[3] > 0.0:  # a flash: swells and goes
+			b[0].scale = Vector3.ONE * b[3] * (1.0 + (0.18 - b[2]) * 4.0)
+		else:
+			b[1].y -= 14.0 * dt
+			b[0].position += b[1] * dt
+		if b[2] <= 0.0:
+			b[0].queue_free()
+			bits.erase(b)
+	for b in beams.duplicate():
+		b[1] -= dt
+		if b[1] <= 0.0:
+			b[0].queue_free()
+			beams.erase(b)
+	_camera(dt)
+
+
+func _camera(dt: float) -> void:
+	if mode == "garage":
+		turn += dt * 0.5
+		if me != null and is_instance_valid(me):
+			me.rotation.y = turn
+		cam.position = Vector3(-2.6, 3.4, -8.5).rotated(Vector3.UP, 0.25)
+		cam.look_at(Vector3(-2.2, 2.2, 0), Vector3.UP)
+		return
+	var a: Vector3 = me.global_position if is_instance_valid(me) else Vector3.ZERO
+	var b: Vector3 = foe.global_position if is_instance_valid(foe) else Vector3.ZERO
+	var mid := (a + b) * 0.5
+	var sep := a.distance_to(b)
+	var ang := fight_t * 0.12
+	var want := mid + Vector3(sin(ang), 0, cos(ang)) * (7.0 + sep * 0.55) + Vector3(0, 3.5 + sep * 0.22, 0)
+	cam.position = cam.position.lerp(want, minf(1.0, dt * 2.0))
+	cam.look_at(mid + Vector3(0, 1.5, 0), Vector3.UP)
+
+
+# ── Taps ─────────────────────────────────────────────────────────────────────
+
+func _input(e: InputEvent) -> void:
+	if not (e is InputEventScreenTouch and not e.pressed):
+		return
+	get_viewport().set_input_as_handled()
+	var p: Vector2 = e.position
+	match mode:
+		"garage":
+			for i in Data.SLOTS.size():
+				var r := slot_rects(i)
+				if r[0].has_point(p):
+					cycle(Data.SLOTS[i], -1)
+					return
+				if r[1].has_point(p):
+					cycle(Data.SLOTS[i], 1)
+					return
+			if fight_rect().has_point(p):
+				_fight()
+			elif update_rect().has_point(p):
+				update_tap()
+		"fight":
+			if fast_rect().has_point(p):
+				fast = not fast
+				Engine.time_scale = 2.0 if fast else 1.0
+		"result":
+			if end_wait <= 0.0:
+				_garage()
+
+
+func slot_rects(i: int) -> Array:
+	var y := 74.0 + i * 50.0
+	return [Rect2(560, y, 44, 40), Rect2(900, y, 44, 40)]
+
+
+func fight_rect() -> Rect2:
+	return Rect2(700, 470, 244, 54)
+
+
+func update_rect() -> Rect2:
+	return Rect2(16, 490, 200, 34)
+
+
+func fast_rect() -> Rect2:
+	return Rect2(870, 480, 74, 44)
+
+
+# ── The screen ───────────────────────────────────────────────────────────────
+
+func font() -> Font:
+	if _font == null:
+		var sf := SystemFont.new()
+		sf.font_names = PackedStringArray(["Roboto", "Segoe UI", "Arial", "sans-serif"])
+		sf.font_weight = 800
+		_font = sf
+	return _font
+
+
+func txt(ci: CanvasItem, at: Vector2, s: String, col: Color, size := 18, right := false) -> void:
+	var x := at.x - (font().get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x if right else 0.0)
+	ci.draw_string_outline(font(), Vector2(x, at.y + size * 0.8), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, 5, Color(0, 0, 0, 0.7))
+	ci.draw_string(font(), Vector2(x, at.y + size * 0.8), s, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
+func mid(ci: CanvasItem, x: float, y: float, s: String, col: Color, size := 18) -> void:
+	txt(ci, Vector2(x - font().get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x * 0.5, y), s, col, size)
+
+
+func panel(ci: CanvasItem, r: Rect2, bg: Color, edge: Color) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = edge
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(6)
+	ci.draw_style_box(sb, r)
+
+
+func _draw_ui(ci: CanvasItem) -> void:
+	match mode:
+		"garage":
+			_draw_garage(ci)
+		_:
+			_draw_fight(ci)
+
+
+func _draw_garage(ci: CanvasItem) -> void:
+	txt(ci, Vector2(20, 14), "ROBO RUMBLE", Color(1.0, 0.85, 0.3), 34)
+	txt(ci, Vector2(22, 58), "WINS %d   LOSSES %d" % [wins, losses], Color(0.95, 0.95, 1.0), 18)
+	panel(ci, Rect2(548, 14, 400, 450), Color(0.08, 0.09, 0.14, 0.82), Color(0.4, 0.8, 0.75))
+	mid(ci, 748, 26, "GARAGE  -  %s" % build.get("name", "ROOKIE"), Color(0.6, 1.0, 0.9), 22)
+	var labels := {"legs": "LEGS", "core": "CORE", "head": "HEAD", "right": "RIGHT HAND", "left": "LEFT HAND", "shoulder": "SHOULDER", "scheme": "PAINT"}
+	for i in Data.SLOTS.size():
+		var slot: String = Data.SLOTS[i]
+		var r := slot_rects(i)
+		for k in 2:
+			panel(ci, r[k], Color(0.2, 0.25, 0.35), Color(0.5, 0.6, 0.75))
+			mid(ci, r[k].get_center().x, r[k].position.y + 7, "<" if k == 0 else ">", Color(1, 1, 1), 24)
+		txt(ci, Vector2(616, r[0].position.y), labels[slot], Color(0.6, 0.65, 0.75), 14)
+		txt(ci, Vector2(616, r[0].position.y + 16), Data.part_name(slot, build[slot]), Color(1, 1, 1), 20)
+		if slot == "scheme":
+			var sch: Array = Data.SCHEMES[int(build.scheme)]
+			for k in 3:
+				ci.draw_rect(Rect2(820 + k * 24, r[0].position.y + 12, 20, 20), Color(sch[k]))
+	var st := Data.stats(build)
+	var bars := [["ARMOUR", st.armour / 820.0], ["SPEED", st.speed / 13.0], ["FIREPOWER", st.firepower / 260.0], ["AIM", st.aim / 1.15]]
+	for k in bars.size():
+		var y := 440.0 + k * 0.0
+		var x := 20.0 + k * 130.0
+		txt(ci, Vector2(x, 420), bars[k][0], Color(0.8, 0.85, 0.95), 14)
+		ci.draw_rect(Rect2(x, 440, 116, 12), Color(0.1, 0.1, 0.15, 0.8))
+		ci.draw_rect(Rect2(x, 440, 116 * clampf(bars[k][1], 0.05, 1.0), 12), Color(0.45, 0.9, 0.8))
+	panel(ci, fight_rect(), Color(0.85, 0.3, 0.2), Color(1.0, 0.8, 0.5))
+	mid(ci, fight_rect().get_center().x, fight_rect().position.y + 12, "FIGHT!", Color(1, 1, 1), 28)
+	panel(ci, update_rect(), Color(0.2, 0.3, 0.5, 0.85), Color(0.5, 0.65, 0.85))
+	mid(ci, update_rect().get_center().x, update_rect().position.y + 8, update_label(), Color(1, 1, 1), 16)
+	txt(ci, Vector2(944, 524), "V" + Update.current(), Color(0.85, 0.85, 0.9), 12, true)
+
+
+func _draw_fight(ci: CanvasItem) -> void:
+	for k in 2:
+		var m = me if k == 0 else foe
+		if m == null or not is_instance_valid(m):
+			continue
+		var x := 20.0 if k == 0 else 540.0
+		var nm: String = ("YOU: " if k == 0 else "RIVAL: ") + m.build_data.name
+		txt(ci, Vector2(x, 12), nm, m.cols[2].lightened(0.2), 20)
+		ci.draw_rect(Rect2(x, 40, 400, 16), Color(0.1, 0.1, 0.15, 0.85))
+		ci.draw_rect(Rect2(x, 40, 400 * clampf(m.hp / m.max_hp, 0.0, 1.0), 16), Color(0.4, 0.9, 0.5) if k == 0 else Color(0.95, 0.45, 0.35))
+	if mode == "fight":
+		panel(ci, fast_rect(), Color(0.2, 0.25, 0.35, 0.9), Color(0.5, 0.6, 0.75))
+		mid(ci, fast_rect().get_center().x, fast_rect().position.y + 11, "x2" if fast else ">>", Color(1, 1, 1), 22)
+	if mode == "result":
+		var win := result == "win"
+		mid(ci, 480, 200, "VICTORY!" if win else "DESTROYED", Color(0.5, 1.0, 0.6) if win else Color(1.0, 0.45, 0.4), 60)
+		if end_wait <= 0.0:
+			mid(ci, 480, 280, "TAP TO RETURN TO THE GARAGE", Color(0.9, 0.9, 0.95), 20)
+
+
+# ── Saving ───────────────────────────────────────────────────────────────────
+
+func _save() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var f := FileAccess.open(SAVE, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses}))
+
+
+func _load() -> void:
+	build = Data.default_build()
+	if DisplayServer.get_name() == "headless" or not FileAccess.file_exists(SAVE):
+		return
+	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+	if typeof(d) != TYPE_DICTIONARY:
+		return
+	for k in d.get("build", {}):
+		build[k] = d.build[k]
+	build.scheme = int(build.scheme)
+	wins = int(d.get("wins", 0))
+	losses = int(d.get("losses", 0))
+
+
+# ── Updates (phones) ─────────────────────────────────────────────────────────
+
+func _check_update() -> void:
+	if http == null:
+		http = HTTPRequest.new()
+		add_child(http)
+		http.request_completed.connect(_on_release)
+	update_state = "checking"
+	if http.request(Update.API, ["User-Agent: RoboRumble", "Accept: application/vnd.github+json"]) != OK:
+		update_state = "failed"
+
+
+func _on_release(result_code: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	var rel := {}
+	if result_code == HTTPRequest.RESULT_SUCCESS and code == 200:
+		rel = Update.read_release(body.get_string_from_utf8())
+	if rel.is_empty():
+		update_state = "failed"
+		return
+	update_tag = rel.tag
+	update_url = rel.url
+	update_page = rel.page
+	update_state = "new" if Update.newer(update_tag, Update.current()) else "latest"
+	if update_state == "latest" and update_asked:
+		update_note = 2.0
+	update_asked = false
+
+
+func _download_update() -> void:
+	if download == null:
+		download = HTTPRequest.new()
+		download.use_threads = true
+		download.download_file = Update.APK
+		add_child(download)
+		download.request_completed.connect(_on_downloaded)
+	update_state = "downloading"
+	if download.request(update_url, ["User-Agent: RoboRumble"]) != OK:
+		update_state = "download_failed"
+
+
+func _on_downloaded(result_code: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	if result_code != HTTPRequest.RESULT_SUCCESS or code != 200 or not FileAccess.file_exists(Update.APK):
+		update_state = "download_failed"
+		return
+	update_state = "ready"
+	Update.install()
+
+
+func update_label() -> String:
+	match update_state:
+		"checking":
+			return "CHECKING..."
+		"latest":
+			return "UP TO DATE" if update_note > 0.0 else "UPDATE"
+		"new":
+			return "UPDATE TO " + update_tag.to_upper()
+		"downloading":
+			var size := download.get_body_size()
+			if size > 0:
+				return "DOWNLOADING %d" % (100 * download.get_downloaded_bytes() / size)
+			return "DOWNLOADING..."
+		"ready":
+			return "INSTALL " + update_tag
+		"download_failed":
+			return "FAILED. RETRY"
+	return "UPDATE"
+
+
+func update_tap() -> void:
+	match update_state:
+		"new", "download_failed":
+			if OS.get_name() == "Android":
+				_download_update()
+			else:
+				OS.shell_open(update_page)
+		"ready":
+			Update.install()
+		"checking", "downloading":
+			pass
+		_:
+			update_asked = true
+			_check_update()

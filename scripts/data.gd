@@ -1,0 +1,107 @@
+extends RefCounted
+## The parts a mech is built from, and what each does.
+
+## How it gets about.
+const LEGS := {
+	"skate": {"name": "SKATE LEGS", "speed": 13.0, "accel": 22.0, "armour": 120, "mass": 1.0, "dash": true,
+		"about": "PEDAL-FOOTED LEGS ON BOOSTERS. FAST, DODGES"},
+	"tread": {"name": "TANK TREADS", "speed": 6.5, "accel": 10.0, "armour": 260, "mass": 1.6, "dash": false,
+		"about": "SLOW AND HEAVY. TAKES A BEATING"},
+	"hover": {"name": "HOVER BASE", "speed": 10.0, "accel": 14.0, "armour": 160, "mass": 1.1, "dash": false,
+		"about": "FLOATS ON THRUSTERS. SLIDES SIDEWAYS"},
+}
+## The body: how much it takes.
+const CORES := {
+	"light": {"name": "LIGHT CORE", "hp": 300, "mass": 0.8, "w": 1.4, "h": 1.1},
+	"medium": {"name": "MEDIUM CORE", "hp": 420, "mass": 1.0, "w": 1.7, "h": 1.25},
+	"heavy": {"name": "HEAVY CORE", "hp": 560, "mass": 1.3, "w": 2.1, "h": 1.4},
+}
+## The head: its sensors (how well it aims).
+const HEADS := {
+	"visor": {"name": "VISOR HEAD", "aim": 1.0},
+	"crest": {"name": "CREST HEAD", "aim": 1.15},
+	"dome": {"name": "DOME HEAD", "aim": 0.9},
+}
+## Held in a hand.
+const HAND := {
+	"rifle": {"name": "RIFLE", "kind": "shell", "damage": 55, "cool": 0.9, "speed": 70.0, "spread": 0.02, "range": 26.0},
+	"mg": {"name": "MACHINE GUN", "kind": "shell", "damage": 11, "cool": 0.11, "speed": 80.0, "spread": 0.05, "range": 18.0, "burst": 10, "reload": 1.6},
+	"laser": {"name": "LASER", "kind": "beam", "damage": 85, "cool": 2.4, "spread": 0.012, "range": 34.0},
+}
+## On the shoulder.
+const SHOULDER := {
+	"missiles": {"name": "MISSILE POD", "kind": "missile", "damage": 32, "cool": 4.2, "speed": 22.0, "salvo": 4, "range": 30.0},
+	"cannon": {"name": "CANNON", "kind": "cannon", "damage": 130, "cool": 3.6, "speed": 48.0, "spread": 0.015, "range": 28.0, "splash": 3.0},
+	"none": {"name": "NOTHING", "kind": "none"},
+}
+## Paint: main, second, the glow of its eyes and thrusters.
+const SCHEMES := [
+	["e4e6ec", "c63a32", "5ef0c8"],
+	["3a5ab4", "e8c440", "ff7040"],
+	["2e2e36", "d84a2a", "ff3050"],
+	["e8e0c8", "3a7a4a", "70d0ff"],
+	["7a2a8a", "e8e6ee", "f0e040"],
+	["d8a020", "2a2a30", "60a0ff"],
+	["a8b0bc", "5a6470", "ff9a30"],
+	["c83a6a", "f0d8e0", "80ffe0"],
+]
+const SLOTS := ["legs", "core", "head", "right", "left", "shoulder", "scheme"]
+
+const CODENAMES := ["GRIMHOUND", "VALKYR", "IRONCLAD", "NIGHTJAR", "BRAWLER", "KESTREL", "MAULER", "SPECTRE", "RAMPART", "VORTEX",
+	"HALBERD", "CINDER", "TALON", "BASTION", "WRAITH", "ORION"]
+
+
+static func options(slot: String) -> Array:
+	match slot:
+		"legs":
+			return LEGS.keys()
+		"core":
+			return CORES.keys()
+		"head":
+			return HEADS.keys()
+		"right", "left":
+			return HAND.keys()
+		"shoulder":
+			return SHOULDER.keys()
+	return range(SCHEMES.size())
+
+
+static func part_name(slot: String, id) -> String:
+	match slot:
+		"legs":
+			return LEGS[id].name
+		"core":
+			return CORES[id].name
+		"head":
+			return HEADS[id].name
+		"right", "left":
+			return HAND[id].name
+		"shoulder":
+			return SHOULDER[id].name
+	return "SCHEME %d" % (int(id) + 1)
+
+
+static func random_build(rng: RandomNumberGenerator) -> Dictionary:
+	var b := {}
+	for slot in SLOTS:
+		var opts := options(slot)
+		b[slot] = opts[rng.randi() % opts.size()]
+	b.name = CODENAMES[rng.randi() % CODENAMES.size()]
+	return b
+
+
+static func default_build() -> Dictionary:
+	return {"legs": "skate", "core": "medium", "head": "visor", "right": "rifle", "left": "mg", "shoulder": "missiles", "scheme": 0, "name": "ROOKIE"}
+
+
+## The numbers, for the garage's bars.
+static func stats(b: Dictionary) -> Dictionary:
+	var hp: int = CORES[b.core].hp + LEGS[b.legs].armour
+	var fire := 0.0
+	for slot in ["right", "left"]:
+		var w: Dictionary = HAND[b[slot]]
+		fire += w.damage / w.cool * (0.6 if w.has("burst") else 1.0)
+	var sh: Dictionary = SHOULDER[b.shoulder]
+	if sh.kind != "none":
+		fire += sh.damage * sh.get("salvo", 1) / sh.cool
+	return {"armour": hp, "speed": LEGS[b.legs].speed, "firepower": fire, "aim": HEADS[b.head].aim}
