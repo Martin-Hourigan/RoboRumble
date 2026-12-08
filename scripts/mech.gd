@@ -269,16 +269,15 @@ func _build_core(b: Dictionary, hip: float) -> float:
 	match b.head:
 		"visor":
 			box(visual, Vector3(0.55, 0.45, 0.55), Vector3(0, hy + 0.1, 0), a)
-			box(visual, Vector3(0.5, 0.1, 0.06), Vector3(0, hy + 0.12, -0.29), cols[2], Vector3.ZERO, true)
+			_eyes(b, Vector3(0, hy + 0.12, -0.28), 0.5, 0.0)
 		"crest":
 			box(visual, Vector3(0.5, 0.45, 0.55), Vector3(0, hy + 0.1, 0), a)
 			wedge(visual, Vector3(0.08, 0.6, 0.45), Vector3(0, hy + 0.55, 0.05), c2)  # the crest blade
-			box(visual, Vector3(0.12, 0.08, 0.06), Vector3(-0.12, hy + 0.12, -0.29), cols[2], Vector3.ZERO, true)
-			box(visual, Vector3(0.12, 0.08, 0.06), Vector3(0.12, hy + 0.12, -0.29), cols[2], Vector3.ZERO, true)
+			_eyes(b, Vector3(0, hy + 0.12, -0.28), 0.46, 0.0)
 		"wedge":  # a slanted, angular face
 			box(visual, Vector3(0.55, 0.42, 0.45), Vector3(0, hy + 0.08, 0.08), a)
 			wedge(visual, Vector3(0.55, 0.42, 0.3), Vector3(0, hy + 0.08, -0.28), a.darkened(0.1), Vector3(-PI * 0.5, 0, 0))
-			box(visual, Vector3(0.44, 0.07, 0.06), Vector3(0, hy + 0.06, -0.33), cols[2], Vector3(0.45, 0, 0), true)
+			_eyes(b, Vector3(0, hy + 0.06, -0.32), 0.46, 0.45)
 			box(visual, Vector3(0.1, 0.32, 0.5), Vector3(0, hy + 0.38, 0.05), c2)  # a ridge over the top
 		_:  # the dome: faceted - six-sided, a bevelled top
 			cyl(visual, 0.34, 0.34, Vector3(0, hy + 0.02, 0), a, Vector3(0, PI / 6.0, 0))
@@ -294,7 +293,7 @@ func _build_core(b: Dictionary, hip: float) -> float:
 			top.position = Vector3(0, hy + 0.3, 0)
 			top.rotation.y = PI / 6.0
 			visual.add_child(top)
-			box(visual, Vector3(0.3, 0.08, 0.08), Vector3(0, hy + 0.06, -0.31), cols[2], Vector3.ZERO, true)
+			_eyes(b, Vector3(0, hy + 0.06, -0.3), 0.4, 0.0)
 	# on the shoulder
 	var sh: Dictionary = Data.SHOULDER[b.shoulder]
 	var top := hy + 0.6
@@ -314,6 +313,35 @@ func _build_core(b: Dictionary, hip: float) -> float:
 		guns.append({"slot": "shoulder", "def": sh, "cd": rng.randf_range(1.0, 2.5), "left": sh.get("salvo", 1), "muzzle": muzzle})
 		top = maxf(top, at.y + 0.3)
 	return top
+
+
+## Its eyes on the face (centre c, the face this wide, leaning back by tilt).
+func _eyes(b: Dictionary, c: Vector3, fw: float, tilt: float) -> void:
+	var glow: Color = cols[2]
+	var dark := Color(0.08, 0.08, 0.1)
+	var rot := Vector3(tilt, 0, 0)
+	var face := Node3D.new()  # (everything on the face leans with it)
+	face.position = c
+	face.rotation = rot
+	visual.add_child(face)
+	match b.get("eyes", "bar"):
+		"mono":  # one eye in the middle, in a dark track it could slide along
+			box(face, Vector3(fw * 0.85, 0.13, 0.04), Vector3(0, 0, 0.01), dark)
+			cyl(face, 0.085, 0.06, Vector3(0, 0, -0.02), glow, Vector3(PI * 0.5, 0, 0), true, 6)
+		"twin":  # two angular eyes under hard brows
+			for side in [-1, 1]:
+				box(face, Vector3(0.13, 0.06, 0.05), Vector3(fw * 0.22 * side, -0.01, -0.01), glow, Vector3(0, 0, -0.3 * side), true)
+				box(face, Vector3(0.18, 0.05, 0.08), Vector3(fw * 0.22 * side, 0.07, -0.02), dark, Vector3(0, 0, 0.45 * side))  # the brow
+			box(face, Vector3(0.06, 0.12, 0.06), Vector3(0, 0.08, -0.02), dark)  # between them
+		"cluster":  # a big eye one side, three small the other
+			cyl(face, 0.08, 0.05, Vector3(-fw * 0.2, 0, -0.01), glow, Vector3(PI * 0.5, 0, 0), true, 6)
+			for k in 3:
+				box(face, Vector3(0.05, 0.05, 0.05), Vector3(fw * 0.14 + (k % 2) * 0.08, 0.05 - k * 0.05, -0.01), glow, Vector3.ZERO, true)
+		"odd":  # a big eye and a small one
+			cyl(face, 0.075, 0.05, Vector3(-fw * 0.2, 0.01, -0.01), glow, Vector3(PI * 0.5, 0, 0), true, 6)
+			cyl(face, 0.04, 0.05, Vector3(fw * 0.22, -0.01, -0.01), glow, Vector3(PI * 0.5, 0, 0), true, 6)
+		_:  # a visor bar straight across
+			box(face, Vector3(fw * 0.92, 0.09, 0.05), Vector3.ZERO, glow, Vector3.ZERO, true)
 
 
 func _gun(slot: String, id: String, at: Vector3) -> void:

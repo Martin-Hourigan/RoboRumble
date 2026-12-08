@@ -66,6 +66,19 @@ func _ready() -> void:
 		_check_update()
 	if "--fight" in OS.get_cmdline_args():  # (screenshots: straight into one)
 		_fight()
+	if "--faces" in OS.get_cmdline_args():  # (screenshots: every kind of eyes, face on)
+		_clear_fight()
+		mode = "faces"
+		var kinds := Data.EYES.keys()
+		for i in kinds.size():
+			var bb := Data.default_build()
+			bb.eyes = kinds[i]
+			bb.head = ["visor", "crest", "dome", "wedge", "visor"][i % 5]
+			var m = _spawn(bb, Vector3(-6.0 + i * 3.0, 0.05, 0))
+			m.freeze = true
+			debris.append(m)
+		cam.position = Vector3(0, 3.6, -7.5)
+		cam.look_at(Vector3(0, 3.3, 0), Vector3.UP)
 
 
 ## The arena: a floor with a grid, a low wall round it, pillars to hide
@@ -473,6 +486,8 @@ func _process(dt: float) -> void:
 
 
 func _camera(dt: float) -> void:
+	if mode == "faces":
+		return
 	if mode == "garage":
 		turn += dt * 0.5
 		if me != null and is_instance_valid(me):
@@ -532,8 +547,8 @@ func _input(e: InputEvent) -> void:
 
 
 func slot_rects(i: int) -> Array:
-	var y := 64.0 + i * 47.0
-	return [Rect2(560, y, 44, 40), Rect2(900, y, 44, 40)]
+	var y := 62.0 + i * 44.0
+	return [Rect2(560, y, 44, 38), Rect2(900, y, 44, 38)]
 
 
 func fight_rect() -> Rect2:
@@ -579,6 +594,8 @@ func panel(ci: CanvasItem, r: Rect2, bg: Color, edge: Color) -> void:
 
 
 func _draw_ui(ci: CanvasItem) -> void:
+	if mode == "faces":
+		return
 	match mode:
 		"garage":
 			_draw_garage(ci)
@@ -591,7 +608,7 @@ func _draw_garage(ci: CanvasItem) -> void:
 	txt(ci, Vector2(22, 58), "WINS %d   LOSSES %d" % [wins, losses], Color(0.95, 0.95, 1.0), 18)
 	panel(ci, Rect2(548, 14, 400, 450), Color(0.08, 0.09, 0.14, 0.82), Color(0.4, 0.8, 0.75))
 	mid(ci, 748, 26, "GARAGE  -  %s" % build.get("name", "ROOKIE"), Color(0.6, 1.0, 0.9), 22)
-	var labels := {"legs": "LEGS", "core": "CORE", "head": "HEAD", "arms": "ARMS", "right": "RIGHT HAND", "left": "LEFT HAND", "shoulder": "SHOULDER", "scheme": "PAINT"}
+	var labels := {"legs": "LEGS", "core": "CORE", "head": "HEAD", "eyes": "EYES", "arms": "ARMS", "right": "RIGHT HAND", "left": "LEFT HAND", "shoulder": "SHOULDER", "scheme": "PAINT"}
 	for i in Data.SLOTS.size():
 		var slot: String = Data.SLOTS[i]
 		var r := slot_rects(i)
@@ -662,6 +679,8 @@ func _load() -> void:
 		build[k] = d.build[k]
 	if not build.has("arms"):
 		build.arms = "swept"
+	if not build.has("eyes"):
+		build.eyes = "bar"
 	build.scheme = int(build.scheme)
 	wins = int(d.get("wins", 0))
 	losses = int(d.get("losses", 0))

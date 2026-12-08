@@ -23,6 +23,15 @@ const HEADS := {
 	"dome": {"name": "DOME HEAD", "aim": 0.9},
 	"wedge": {"name": "WEDGE HEAD", "aim": 1.05},
 }
+## The eyes (any head can have any): a visor bar across, one eye, two
+## under angled brows, a cluster (a big one and three small), odd ones.
+const EYES := {
+	"bar": {"name": "VISOR BAR"},
+	"mono": {"name": "MONO-EYE"},
+	"twin": {"name": "TWIN EYES"},
+	"cluster": {"name": "CLUSTER EYES"},
+	"odd": {"name": "ODD EYES"},
+}
 ## The arms' frame: the shoulders' shape and how the arms hang.
 const ARMS := {
 	"swept": {"name": "SWEPT ARMS"},
@@ -58,7 +67,7 @@ const SCHEMES := [
 	["a8b0bc", "5a6470", "ff9a30"],
 	["c83a6a", "f0d8e0", "80ffe0"],
 ]
-const SLOTS := ["legs", "core", "head", "arms", "right", "left", "shoulder", "scheme"]
+const SLOTS := ["legs", "core", "head", "eyes", "arms", "right", "left", "shoulder", "scheme"]
 
 const CODENAMES := ["GRIMHOUND", "VALKYR", "IRONCLAD", "NIGHTJAR", "BRAWLER", "KESTREL", "MAULER", "SPECTRE", "RAMPART", "VORTEX",
 	"HALBERD", "CINDER", "TALON", "BASTION", "WRAITH", "ORION"]
@@ -74,6 +83,8 @@ static func options(slot: String) -> Array:
 			return HEADS.keys()
 		"arms":
 			return ARMS.keys()
+		"eyes":
+			return EYES.keys()
 		"right", "left":
 			return HAND.keys()
 		"shoulder":
@@ -91,6 +102,8 @@ static func part_name(slot: String, id) -> String:
 			return HEADS[id].name
 		"arms":
 			return ARMS[id].name
+		"eyes":
+			return EYES[id].name
 		"right", "left":
 			return HAND[id].name
 		"shoulder":
@@ -108,7 +121,7 @@ static func random_build(rng: RandomNumberGenerator) -> Dictionary:
 
 
 static func default_build() -> Dictionary:
-	return {"legs": "skate", "core": "medium", "head": "visor", "arms": "swept", "right": "rifle", "left": "mg", "shoulder": "missiles", "scheme": 0, "name": "ROOKIE"}
+	return {"legs": "skate", "core": "medium", "head": "visor", "eyes": "bar", "arms": "swept", "right": "rifle", "left": "mg", "shoulder": "missiles", "scheme": 0, "name": "ROOKIE"}
 
 
 ## The numbers, for the garage's bars.

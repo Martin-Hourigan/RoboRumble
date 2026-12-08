@@ -55,3 +55,7 @@ An original game; no names, looks or parts lifted from any existing robot-battle
 - **ARMS slot:** SWEPT (shoulder plates angled up and out, arms slanting down and out, a forearm fin; the default), BLOCK (the old square shoulders), LAYERED (three stacked angled shoulder plates).
 - **Heads:** the dome is now faceted (a 6-sided prism with a bevelled top). A new WEDGE head has a slanted face and a ridge.
 - The garage rows are tighter for 8 slots.
+
+### v0.4 (Martin, 2026-12-09)
+- **EYES slot** (any head): VISOR BAR (across), MONO-EYE (one hex eye in a dark track), TWIN EYES (angular eyes under hard angled brows), CLUSTER (a big eye, three small), ODD (a big one and a small one). Drawn on a face node that leans with the wedge head.
+- Dev flag --faces: a lineup of every eye type, face on.
