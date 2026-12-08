@@ -50,3 +50,8 @@ An original game; no names, looks or parts lifted from any existing robot-battle
 - **ENERGY (fuel cells):** core-based capacity (light 120, medium 100, heavy 85). Costs: flying 20/s, dash 28, hop 18, laser shot 30. It recharges 16/s (faster on the ground). Bars under the HP bars.
 - **Arena:** HALF 63 (3x3 the floor area), with a grid of pillars and some 14 m towers. The start distance is unchanged. The camera pulls in front of pillars.
 - **Explosions:** faceted low-poly (6x3) blobs, three per wreck.
+
+### v0.3 (Martin, 2026-12-09)
+- **ARMS slot:** SWEPT (shoulder plates angled up and out, arms slanting down and out, a forearm fin; the default), BLOCK (the old square shoulders), LAYERED (three stacked angled shoulder plates).
+- **Heads:** the dome is now faceted (a 6-sided prism with a bevelled top). A new WEDGE head has a slanted face and a ridge.
+- The garage rows are tighter for 8 slots.

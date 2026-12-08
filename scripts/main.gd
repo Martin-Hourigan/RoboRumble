@@ -532,7 +532,7 @@ func _input(e: InputEvent) -> void:
 
 
 func slot_rects(i: int) -> Array:
-	var y := 74.0 + i * 50.0
+	var y := 64.0 + i * 47.0
 	return [Rect2(560, y, 44, 40), Rect2(900, y, 44, 40)]
 
 
@@ -591,7 +591,7 @@ func _draw_garage(ci: CanvasItem) -> void:
 	txt(ci, Vector2(22, 58), "WINS %d   LOSSES %d" % [wins, losses], Color(0.95, 0.95, 1.0), 18)
 	panel(ci, Rect2(548, 14, 400, 450), Color(0.08, 0.09, 0.14, 0.82), Color(0.4, 0.8, 0.75))
 	mid(ci, 748, 26, "GARAGE  -  %s" % build.get("name", "ROOKIE"), Color(0.6, 1.0, 0.9), 22)
-	var labels := {"legs": "LEGS", "core": "CORE", "head": "HEAD", "right": "RIGHT HAND", "left": "LEFT HAND", "shoulder": "SHOULDER", "scheme": "PAINT"}
+	var labels := {"legs": "LEGS", "core": "CORE", "head": "HEAD", "arms": "ARMS", "right": "RIGHT HAND", "left": "LEFT HAND", "shoulder": "SHOULDER", "scheme": "PAINT"}
 	for i in Data.SLOTS.size():
 		var slot: String = Data.SLOTS[i]
 		var r := slot_rects(i)
@@ -660,6 +660,8 @@ func _load() -> void:
 		return
 	for k in d.get("build", {}):
 		build[k] = d.build[k]
+	if not build.has("arms"):
+		build.arms = "swept"
 	build.scheme = int(build.scheme)
 	wins = int(d.get("wins", 0))
 	losses = int(d.get("losses", 0))

@@ -238,12 +238,29 @@ func _build_core(b: Dictionary, hip: float) -> float:
 	for side in [-1, 1]:
 		thruster(visual, Vector3(w * 0.22 * side, cy + h * 0.05, 0.85), 0.45, 0.35)
 	# shoulders and arms
+	var frame: String = b.get("arms", "block")
 	for side in [-1, 1]:
 		var sx: float = (w * 0.5 + 0.32) * side
-		box(visual, Vector3(0.6, 0.5, 0.75), Vector3(sx, cy + h * 0.32, 0), c2)  # the shoulder block
-		box(visual, Vector3(0.32, 0.65, 0.34), Vector3(sx, cy - 0.12, 0), a.darkened(0.12))  # upper arm
 		var hand := Vector3(sx, cy - 0.45, -0.35)
-		box(visual, Vector3(0.38, 0.38, 0.7), hand + Vector3(0, 0, 0.1), a)  # forearm (forward)
+		match frame:
+			"swept":  # shoulders angled up and out, the arms angling down and out
+				box(visual, Vector3(0.5, 0.45, 0.7), Vector3(sx, cy + h * 0.28, 0), c2.darkened(0.1))  # the joint
+				box(visual, Vector3(0.85, 0.22, 0.8), Vector3(sx + 0.18 * side, cy + h * 0.45, 0), c2, Vector3(0, 0, 0.5 * side))  # the swept plate
+				box(visual, Vector3(0.55, 0.16, 0.6), Vector3(sx + 0.38 * side, cy + h * 0.62, 0), a, Vector3(0, 0, 0.75 * side))  # its upper edge
+				box(visual, Vector3(0.3, 0.72, 0.32), Vector3(sx + 0.17 * side, cy - 0.12, 0), a.darkened(0.12), Vector3(0, 0, 0.35 * side))  # upper arm, slanting out
+				hand = Vector3(sx + 0.36 * side, cy - 0.5, -0.35)
+				box(visual, Vector3(0.38, 0.36, 0.72), hand + Vector3(0, 0, 0.1), a, Vector3(0.1, 0, 0.15 * side))  # forearm
+				wedge(visual, Vector3(0.38, 0.3, 0.5), hand + Vector3(0.18 * side, 0.05, 0.15), c2, Vector3(0, 0, -PI * 0.5 * side))  # a fin on the forearm
+			"layered":  # stacked angled plates over the shoulder
+				box(visual, Vector3(0.5, 0.45, 0.7), Vector3(sx, cy + h * 0.28, 0), a.darkened(0.1))
+				for k in 3:
+					box(visual, Vector3(0.75 - k * 0.12, 0.14, 0.85 - k * 0.1), Vector3(sx + (0.1 + k * 0.08) * side, cy + h * 0.42 - k * 0.2, 0), c2 if k % 2 == 0 else a, Vector3(0, 0, (0.35 + k * 0.12) * side))
+				box(visual, Vector3(0.32, 0.65, 0.34), Vector3(sx, cy - 0.12, 0), a.darkened(0.12))
+				box(visual, Vector3(0.4, 0.4, 0.7), hand + Vector3(0, 0, 0.1), a)
+			_:  # block: square shoulders, arms straight down
+				box(visual, Vector3(0.6, 0.5, 0.75), Vector3(sx, cy + h * 0.32, 0), c2)  # the shoulder block
+				box(visual, Vector3(0.32, 0.65, 0.34), Vector3(sx, cy - 0.12, 0), a.darkened(0.12))  # upper arm
+				box(visual, Vector3(0.38, 0.38, 0.7), hand + Vector3(0, 0, 0.1), a)  # forearm (forward)
 		var slot := "right" if side > 0 else "left"
 		_gun(slot, b[slot], hand + Vector3(0, -0.05, -0.45))
 	# the head
@@ -258,18 +275,26 @@ func _build_core(b: Dictionary, hip: float) -> float:
 			wedge(visual, Vector3(0.08, 0.6, 0.45), Vector3(0, hy + 0.55, 0.05), c2)  # the crest blade
 			box(visual, Vector3(0.12, 0.08, 0.06), Vector3(-0.12, hy + 0.12, -0.29), cols[2], Vector3.ZERO, true)
 			box(visual, Vector3(0.12, 0.08, 0.06), Vector3(0.12, hy + 0.12, -0.29), cols[2], Vector3.ZERO, true)
-		_:
-			var dome := MeshInstance3D.new()
-			var sm := SphereMesh.new()
-			sm.radius = 0.36
-			sm.height = 0.62
-			sm.radial_segments = 8
-			sm.rings = 4
-			dome.mesh = sm
-			dome.material_override = _mat(a)
-			dome.position = Vector3(0, hy + 0.12, 0)
-			visual.add_child(dome)
-			box(visual, Vector3(0.14, 0.14, 0.06), Vector3(0, hy + 0.12, -0.35), cols[2], Vector3.ZERO, true)
+		"wedge":  # a slanted, angular face
+			box(visual, Vector3(0.55, 0.42, 0.45), Vector3(0, hy + 0.08, 0.08), a)
+			wedge(visual, Vector3(0.55, 0.42, 0.3), Vector3(0, hy + 0.08, -0.28), a.darkened(0.1), Vector3(-PI * 0.5, 0, 0))
+			box(visual, Vector3(0.44, 0.07, 0.06), Vector3(0, hy + 0.06, -0.33), cols[2], Vector3(0.45, 0, 0), true)
+			box(visual, Vector3(0.1, 0.32, 0.5), Vector3(0, hy + 0.38, 0.05), c2)  # a ridge over the top
+		_:  # the dome: faceted - six-sided, a bevelled top
+			cyl(visual, 0.34, 0.34, Vector3(0, hy + 0.02, 0), a, Vector3(0, PI / 6.0, 0))
+			var top := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.18
+			cm.bottom_radius = 0.34
+			cm.height = 0.22
+			cm.radial_segments = 6
+			cm.rings = 1
+			top.mesh = cm
+			top.material_override = _mat(a)
+			top.position = Vector3(0, hy + 0.3, 0)
+			top.rotation.y = PI / 6.0
+			visual.add_child(top)
+			box(visual, Vector3(0.3, 0.08, 0.08), Vector3(0, hy + 0.06, -0.31), cols[2], Vector3.ZERO, true)
 	# on the shoulder
 	var sh: Dictionary = Data.SHOULDER[b.shoulder]
 	var top := hy + 0.6
