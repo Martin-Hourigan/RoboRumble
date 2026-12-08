@@ -65,3 +65,10 @@ An original game; no names, looks or parts lifted from any existing robot-battle
 - **Flying for reasons:** behind cover, heavy fire incoming, the enemy on treads.
 - **MELEE:** sword (carried raised), lance (couched, a boosting lunge), HALBERD (two hands across the body; an axe blade, hook and spear point; a forward swipe; flings an energy slash at range).
 - **CAMERA setting** (garage and in fights): ORBIT, ISO (orthographic high isometric), BEHIND (over your mech's shoulder). Saved.
+
+### v0.6 (Martin, 2026-12-09)
+- **SWING ARCS:** a sword or halberd swing leaves a big glowing translucent arc in its colour (up and over, down through, tilted diagonal per hand). The lance leaves a straight streak. Fades in 0.35 s.
+- **Lance:** longer (reach 6.2), a tall 4-sided pyramid; its guard is 4-sided too.
+- **Mostly angular:** cylinders default to 4 sides (square), wheels and hover glows are hexagons.
+- **JOINT connectors** (small octahedra) at the shoulders, elbows, hips and knees.
+- **FRAME + PLATING:** the core size sets an inner dark frame; a new PLATING slot sets the shell: BARE FRAME (x0.8 armour, the frame showing), BLOCK (x1.0, the old slab), FACETED (x1.15, a keel, angled flanks, a sloped collar; the default).

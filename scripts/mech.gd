@@ -41,7 +41,7 @@ func setup(b: Dictionary, seed_value: int) -> void:
 	rng.seed = seed_value
 	var legs: Dictionary = Data.LEGS[b.legs]
 	var core: Dictionary = Data.CORES[b.core]
-	max_hp = (core.hp + legs.armour) * 2.5  # (long enough to watch)
+	max_hp = (core.hp * Data.PLATING[b.get("plating", "block")].armour + legs.armour) * 2.5  # (long enough to watch)
 	hp = max_hp
 	aim_k = Data.HEADS[b.head].aim
 	max_energy = Data.ENERGY[b.core]
@@ -109,7 +109,7 @@ func wedge(parent: Node3D, size: Vector3, at: Vector3, c: Color, rot := Vector3.
 	return mi
 
 
-func cyl(parent: Node3D, r: float, h: float, at: Vector3, c: Color, rot := Vector3.ZERO, glow := false, segs := 6) -> MeshInstance3D:
+func cyl(parent: Node3D, r: float, h: float, at: Vector3, c: Color, rot := Vector3.ZERO, glow := false, segs := 4) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = r
@@ -121,6 +121,22 @@ func cyl(parent: Node3D, r: float, h: float, at: Vector3, c: Color, rot := Vecto
 	mi.material_override = _mat(c, glow)
 	mi.position = at
 	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+
+## A joint: a small diamond connecting two parts (an octahedron - angular).
+func joint(parent: Node3D, r: float, at: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2.0
+	sm.radial_segments = 4
+	sm.rings = 2
+	mi.mesh = sm
+	mi.material_override = _mat(Color(0.28, 0.28, 0.33))
+	mi.position = at
+	mi.rotation.y = PI * 0.25
 	parent.add_child(mi)
 	return mi
 
@@ -182,9 +198,11 @@ func _build_legs(kind: String) -> float:
 				thigh.position = Vector3(0, -0.4, 0)
 				thigh.rotation.y = PI * 0.25
 				hipj.add_child(thigh)
+				joint(hipj, 0.2, Vector3.ZERO)  # the hip joint
 				var knee := Node3D.new()
 				knee.position = Vector3(0, -0.8, 0)
 				hipj.add_child(knee)
+				joint(knee, 0.18, Vector3.ZERO)  # the knee
 				var shin := MeshInstance3D.new()  # the shin: slimming down to a narrow tip (no foot - they skate on it)
 				var sm := CylinderMesh.new()
 				sm.top_radius = 0.27
@@ -206,14 +224,14 @@ func _build_legs(kind: String) -> float:
 			for side in [-1, 1]:
 				box(visual, Vector3(0.45, 0.75, 2.1), Vector3(0.85 * side, 0.42, 0), dark)  # the treads
 				for k in 3:
-					cyl(visual, 0.26, 0.47, Vector3(0.85 * side, 0.36, -0.65 + k * 0.65), Color(0.32, 0.32, 0.36), Vector3(0, 0, PI * 0.5))
+					cyl(visual, 0.26, 0.47, Vector3(0.85 * side, 0.36, -0.65 + k * 0.65), Color(0.32, 0.32, 0.36), Vector3(0, 0, PI * 0.5), false, 6)
 				box(visual, Vector3(0.5, 0.12, 2.15), Vector3(0.85 * side, 0.85, 0), a)  # the track guards
 			return 1.15
 		_:  # a hover skirt on thrusters
 			box(visual, Vector3(1.6, 0.45, 1.7), Vector3(0, 0.8, 0), b)
 			wedge(visual, Vector3(1.8, 0.4, 1.8), Vector3(0, 0.45, 0), a, Vector3(PI, 0, 0))
 			for k in 3:
-				var g := cyl(visual, 0.22, 0.08, Vector3(-0.55 + k * 0.55, 0.22, 0.1 * (k % 2)), cols[2], Vector3.ZERO, true, 8)
+				var g := cyl(visual, 0.22, 0.08, Vector3(-0.55 + k * 0.55, 0.22, 0.1 * (k % 2)), cols[2], Vector3.ZERO, true, 6)
 				glows.append(g)
 			return 1.05
 
@@ -227,11 +245,29 @@ func _build_core(b: Dictionary, hip: float) -> float:
 	var a: Color = cols[0]
 	var c2: Color = cols[1]
 	var cy := hip + h * 0.5
-	box(visual, Vector3(w, h, 1.0), Vector3(0, cy, 0), a)  # the chest
-	box(visual, Vector3(w * 0.55, h * 0.45, 0.12), Vector3(0, cy + h * 0.1, -0.52), c2)  # a chest plate
-	box(visual, Vector3(w * 0.3, 0.12, 0.14), Vector3(0, cy - h * 0.25, -0.52), cols[2], Vector3.ZERO, true)  # a vent glowing
-	if b.core == "heavy":
-		box(visual, Vector3(w + 0.2, 0.3, 1.1), Vector3(0, cy + h * 0.45, 0), c2)
+	# the frame (its size from the core), the plating over it
+	var frame_c := Color(0.22, 0.22, 0.27)
+	box(visual, Vector3(w * 0.82, h * 0.92, 0.82), Vector3(0, cy, 0), frame_c)
+	match b.get("plating", "block"):
+		"bare":  # a few plates, the frame showing between
+			box(visual, Vector3(w * 0.6, h * 0.42, 0.12), Vector3(0, cy + h * 0.15, -0.46), a)
+			for side in [-1, 1]:
+				box(visual, Vector3(0.1, h * 0.6, 0.6), Vector3(w * 0.42 * side, cy, 0), a.darkened(0.1))
+				box(visual, Vector3(w * 0.18, 0.08, 0.86), Vector3(w * 0.25 * side, cy - h * 0.3, 0), c2)  # ribs of the frame
+			box(visual, Vector3(w * 0.3, 0.12, 0.14), Vector3(0, cy - h * 0.2, -0.44), cols[2], Vector3.ZERO, true)
+		"faceted":  # angled plates, a keel down the chest
+			box(visual, Vector3(w * 0.9, h * 0.86, 0.9), Vector3(0, cy, 0), a)
+			wedge(visual, Vector3(w * 0.7, 0.45, h * 0.8), Vector3(0, cy + h * 0.05, -0.62), c2, Vector3(-PI * 0.5, 0, 0))  # the keel
+			for side in [-1, 1]:
+				box(visual, Vector3(0.16, h * 0.8, 0.85), Vector3(w * 0.47 * side, cy, -0.05), a.darkened(0.08), Vector3(0, 0.35 * side, 0))  # angled flanks
+				box(visual, Vector3(w * 0.45, 0.16, 0.7), Vector3(w * 0.22 * side, cy + h * 0.48, 0), c2, Vector3(0, 0, -0.3 * side))  # sloped collar
+			box(visual, Vector3(w * 0.26, 0.1, 0.12), Vector3(0, cy - h * 0.3, -0.5), cols[2], Vector3.ZERO, true)
+		_:  # block: a slab
+			box(visual, Vector3(w, h, 1.0), Vector3(0, cy, 0), a)  # the chest
+			box(visual, Vector3(w * 0.55, h * 0.45, 0.12), Vector3(0, cy + h * 0.1, -0.52), c2)  # a chest plate
+			box(visual, Vector3(w * 0.3, 0.12, 0.14), Vector3(0, cy - h * 0.25, -0.52), cols[2], Vector3.ZERO, true)  # a vent glowing
+			if b.core == "heavy":
+				box(visual, Vector3(w + 0.2, 0.3, 1.1), Vector3(0, cy + h * 0.45, 0), c2)
 	wedge(visual, Vector3(w * 0.9, 0.35, 0.9), Vector3(0, cy - h * 0.5 - 0.1, 0), c2, Vector3(PI, 0, 0))  # the waist
 	# the thrusters on its back
 	box(visual, Vector3(w * 0.7, h * 0.5, 0.3), Vector3(0, cy + h * 0.1, 0.62), c2)  # the backpack
@@ -262,6 +298,8 @@ func _build_core(b: Dictionary, hip: float) -> float:
 				box(visual, Vector3(0.6, 0.5, 0.75), Vector3(sx, cy + h * 0.32, 0), c2)  # the shoulder block
 				box(visual, Vector3(0.32, 0.65, 0.34), Vector3(sx, cy - 0.12, 0), a.darkened(0.12))  # upper arm
 				box(visual, Vector3(0.38, 0.38, 0.7), hand + Vector3(0, 0, 0.1), a)  # forearm (forward)
+		joint(visual, 0.22, Vector3((w * 0.5 + 0.04) * side, cy + h * 0.28, 0))  # the shoulder joint
+		joint(visual, 0.18, Vector3(hand.x, cy - 0.45, 0.05))  # the elbow
 		var slot := "right" if side > 0 else "left"
 		if b.right == "halberd" or b.left == "halberd":  # (two hands on it, whichever was picked)
 			hands.append(hand)
@@ -394,7 +432,7 @@ func _blade(slot: String, id: String, at: Vector3) -> void:
 		gm.top_radius = 0.08
 		gm.bottom_radius = 0.3
 		gm.height = 0.35
-		gm.radial_segments = 6
+		gm.radial_segments = 4
 		guard.mesh = gm
 		guard.material_override = _mat(cols[1])
 		guard.position = Vector3(0, 0, -0.3)
@@ -403,12 +441,12 @@ func _blade(slot: String, id: String, at: Vector3) -> void:
 		var shaft := MeshInstance3D.new()
 		var sm := CylinderMesh.new()
 		sm.top_radius = 0.0
-		sm.bottom_radius = 0.17
-		sm.height = 3.4
-		sm.radial_segments = 6
+		sm.bottom_radius = 0.24
+		sm.height = 4.8
+		sm.radial_segments = 4  # (a tall four-sided pyramid)
 		shaft.mesh = sm
 		shaft.material_override = _mat(steel)
-		shaft.position = Vector3(0, 0, -2.15)
+		shaft.position = Vector3(0, 0, -2.85)
 		shaft.rotation.x = -PI * 0.5
 		piv.add_child(shaft)
 	var rest := 0.75 if id == "sword" else 0.0  # (a sword carried raised; a lance couched level)

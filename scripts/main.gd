@@ -25,6 +25,7 @@ var foe
 var shots: Array = []  # {node, pos, vel, def, owner, life, homing}
 var bits: Array = []  # [node, vel, life] - sparks, flashes
 var beams: Array = []  # [node, life]
+var arcs: Array = []  # [node, material, life] - where a blade went
 var debris: Array = []
 var turn := 0.0
 var cam: Camera3D
@@ -291,9 +292,47 @@ func blocked(m) -> bool:
 	return not get_world_3d().direct_space_state.intersect_ray(q).is_empty()
 
 
+## Where a blade went: a big glowing arc through the air in front of it (a
+## thrust: a long straight streak), fading.
+func swing_arc(m, g: Dictionary) -> void:
+	var col: Color = m.cols[2]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var reach: float = g.def.reach
+	var pts := []
+	if g.def.get("charge", false):  # the lance: a straight streak forward
+		for k in 2:
+			var w := 0.35 - k * 0.3
+			pts.append([Vector3(-w, 0, -0.5), Vector3(-w, 0, -reach - 1.0)])
+		pts = [[Vector3(-0.3, 0, -0.5), Vector3(0.3, 0, -0.5)], [Vector3(-0.05, 0, -reach - 1.2), Vector3(0.05, 0, -reach - 1.2)]]
+	else:  # an arc from up high, over and down through in front
+		for k in 13:
+			var a := lerpf(1.35, -0.75, k / 12.0)
+			var dir := Vector3(0, sin(a), -cos(a))
+			pts.append([dir * reach * 0.45, dir * reach * 1.05])
+	for k in pts.size() - 1:
+		var p0: Array = pts[k]
+		var p1: Array = pts[k + 1]
+		for v in [p0[0], p0[1], p1[1], p0[0], p1[1], p1[0]]:
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(col.lightened(0.3), 0.65)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = mat
+	add_child(mi)
+	var tilt := 0.0 if g.def.get("charge", false) else (0.55 if g.slot == "right" else -0.55)  # (a diagonal cut)
+	mi.global_transform = Transform3D(m.global_transform.basis * Basis(Vector3.FORWARD, tilt), m.global_position + Vector3(0, 2.2, 0))
+	arcs.append([mi, mat, 0.35])
+
+
 ## A blade: it lands a moment into the swing, if they're still in reach and
 ## in front - a heavy blow, a big shove.
 func melee(m, g: Dictionary) -> void:
+	swing_arc(m, g)
 	await get_tree().create_timer(0.18, false).timeout
 	if not is_instance_valid(m) or not m.alive or not is_instance_valid(m.target):
 		return
@@ -520,6 +559,12 @@ func _process(dt: float) -> void:
 		if b[2] <= 0.0:
 			b[0].queue_free()
 			bits.erase(b)
+	for a in arcs.duplicate():
+		a[2] -= dt
+		a[1].albedo_color.a = maxf(0.0, a[2] / 0.35) * 0.65
+		if a[2] <= 0.0:
+			a[0].queue_free()
+			arcs.erase(a)
 	for b in beams.duplicate():
 		b[1] -= dt
 		if b[1] <= 0.0:
@@ -616,8 +661,8 @@ func cam_rect() -> Rect2:
 
 
 func slot_rects(i: int) -> Array:
-	var y := 62.0 + i * 44.0
-	return [Rect2(560, y, 44, 38), Rect2(900, y, 44, 38)]
+	var y := 60.0 + i * 39.6
+	return [Rect2(560, y, 44, 35), Rect2(900, y, 44, 35)]
 
 
 func fight_rect() -> Rect2:
@@ -677,15 +722,15 @@ func _draw_garage(ci: CanvasItem) -> void:
 	txt(ci, Vector2(22, 58), "WINS %d   LOSSES %d" % [wins, losses], Color(0.95, 0.95, 1.0), 18)
 	panel(ci, Rect2(548, 14, 400, 450), Color(0.08, 0.09, 0.14, 0.82), Color(0.4, 0.8, 0.75))
 	mid(ci, 748, 26, "GARAGE  -  %s" % build.get("name", "ROOKIE"), Color(0.6, 1.0, 0.9), 22)
-	var labels := {"legs": "LEGS", "core": "CORE", "head": "HEAD", "eyes": "EYES", "arms": "ARMS", "right": "RIGHT HAND", "left": "LEFT HAND", "shoulder": "SHOULDER", "scheme": "PAINT"}
+	var labels := {"legs": "LEGS", "core": "CORE", "plating": "PLATING", "head": "HEAD", "eyes": "EYES", "arms": "ARMS", "right": "RIGHT HAND", "left": "LEFT HAND", "shoulder": "SHOULDER", "scheme": "PAINT"}
 	for i in Data.SLOTS.size():
 		var slot: String = Data.SLOTS[i]
 		var r := slot_rects(i)
 		for k in 2:
 			panel(ci, r[k], Color(0.2, 0.25, 0.35), Color(0.5, 0.6, 0.75))
 			mid(ci, r[k].get_center().x, r[k].position.y + 7, "<" if k == 0 else ">", Color(1, 1, 1), 24)
-		txt(ci, Vector2(616, r[0].position.y), labels[slot], Color(0.6, 0.65, 0.75), 14)
-		txt(ci, Vector2(616, r[0].position.y + 16), Data.part_name(slot, build[slot]), Color(1, 1, 1), 20)
+		txt(ci, Vector2(616, r[0].position.y - 1), labels[slot], Color(0.6, 0.65, 0.75), 13)
+		txt(ci, Vector2(616, r[0].position.y + 14), Data.part_name(slot, build[slot]), Color(1, 1, 1), 18)
 		if slot == "scheme":
 			var sch: Array = Data.SCHEMES[int(build.scheme)]
 			for k in 3:
@@ -754,6 +799,8 @@ func _load() -> void:
 		build.arms = "swept"
 	if not build.has("eyes"):
 		build.eyes = "bar"
+	if not build.has("plating"):
+		build.plating = "faceted"
 	build.scheme = int(build.scheme)
 	wins = int(d.get("wins", 0))
 	cam_mode = str(d.get("camera", "orbit"))

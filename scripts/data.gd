@@ -16,6 +16,12 @@ const CORES := {
 	"medium": {"name": "MEDIUM CORE", "hp": 420, "mass": 1.0, "w": 1.7, "h": 1.25},
 	"heavy": {"name": "HEAVY CORE", "hp": 560, "mass": 1.3, "w": 2.1, "h": 1.4},
 }
+## The plating over the core's frame: how much it covers (its armour).
+const PLATING := {
+	"bare": {"name": "BARE FRAME", "armour": 0.8},
+	"block": {"name": "BLOCK PLATING", "armour": 1.0},
+	"faceted": {"name": "FACETED PLATING", "armour": 1.15},
+}
 ## The head: its sensors (how well it aims).
 const HEADS := {
 	"visor": {"name": "VISOR HEAD", "aim": 1.0},
@@ -44,7 +50,7 @@ const HAND := {
 	"mg": {"name": "MACHINE GUN", "kind": "shell", "damage": 11, "cool": 0.11, "speed": 80.0, "spread": 0.05, "range": 18.0, "burst": 10, "reload": 1.6},
 	"laser": {"name": "LASER", "kind": "beam", "damage": 85, "cool": 2.4, "spread": 0.012, "range": 34.0},
 	"sword": {"name": "SWORD", "kind": "melee", "damage": 95, "cool": 1.3, "range": 3.6, "reach": 3.6},
-	"lance": {"name": "LANCE", "kind": "melee", "damage": 125, "cool": 2.6, "range": 5.2, "reach": 5.2, "charge": true},
+	"lance": {"name": "LANCE", "kind": "melee", "damage": 125, "cool": 2.6, "range": 6.2, "reach": 6.2, "charge": true},
 	"halberd": {"name": "HALBERD (2 HANDS)", "kind": "melee", "damage": 150, "cool": 2.0, "range": 4.8, "reach": 4.8, "two": true},
 }
 ## The halberd's throw: a slash of energy flung off its blade.
@@ -72,7 +78,7 @@ const SCHEMES := [
 	["a8b0bc", "5a6470", "ff9a30"],
 	["c83a6a", "f0d8e0", "80ffe0"],
 ]
-const SLOTS := ["legs", "core", "head", "eyes", "arms", "right", "left", "shoulder", "scheme"]
+const SLOTS := ["legs", "core", "plating", "head", "eyes", "arms", "right", "left", "shoulder", "scheme"]
 
 const CODENAMES := ["GRIMHOUND", "VALKYR", "IRONCLAD", "NIGHTJAR", "BRAWLER", "KESTREL", "MAULER", "SPECTRE", "RAMPART", "VORTEX",
 	"HALBERD", "CINDER", "TALON", "BASTION", "WRAITH", "ORION"]
@@ -86,6 +92,8 @@ static func options(slot: String) -> Array:
 			return CORES.keys()
 		"head":
 			return HEADS.keys()
+		"plating":
+			return PLATING.keys()
 		"arms":
 			return ARMS.keys()
 		"eyes":
@@ -105,6 +113,8 @@ static func part_name(slot: String, id) -> String:
 			return CORES[id].name
 		"head":
 			return HEADS[id].name
+		"plating":
+			return PLATING[id].name
 		"arms":
 			return ARMS[id].name
 		"eyes":
@@ -129,12 +139,12 @@ static func random_build(rng: RandomNumberGenerator) -> Dictionary:
 
 
 static func default_build() -> Dictionary:
-	return {"legs": "skate", "core": "medium", "head": "visor", "eyes": "bar", "arms": "swept", "right": "rifle", "left": "mg", "shoulder": "missiles", "scheme": 0, "name": "ROOKIE"}
+	return {"legs": "skate", "core": "medium", "plating": "faceted", "head": "visor", "eyes": "bar", "arms": "swept", "right": "rifle", "left": "mg", "shoulder": "missiles", "scheme": 0, "name": "ROOKIE"}
 
 
 ## The numbers, for the garage's bars.
 static func stats(b: Dictionary) -> Dictionary:
-	var hp: int = CORES[b.core].hp + LEGS[b.legs].armour
+	var hp: int = roundi(CORES[b.core].hp * PLATING[b.get("plating", "block")].armour) + LEGS[b.legs].armour
 	var fire := 0.0
 	for slot in ["right", "left"]:
 		var w: Dictionary = HAND[b[slot]]
