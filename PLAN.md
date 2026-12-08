@@ -59,3 +59,9 @@ An original game; no names, looks or parts lifted from any existing robot-battle
 ### v0.4 (Martin, 2026-12-09)
 - **EYES slot** (any head): VISOR BAR (across), MONO-EYE (one hex eye in a dark track), TWIN EYES (angular eyes under hard angled brows), CLUSTER (a big eye, three small), ODD (a big one and a small one). Drawn on a face node that leans with the wedge head.
 - Dev flag --faces: a lineup of every eye type, face on.
+
+### v0.5 (Martin, 2026-12-09)
+- **Gliding pose:** skate legs hold one knee up (swaps with strafing), no run cycle; the body leans into the movement.
+- **Flying for reasons:** behind cover, heavy fire incoming, the enemy on treads.
+- **MELEE:** sword (carried raised), lance (couched, a boosting lunge), HALBERD (two hands across the body; an axe blade, hook and spear point; a forward swipe; flings an energy slash at range).
+- **CAMERA setting** (garage and in fights): ORBIT, ISO (orthographic high isometric), BEHIND (over your mech's shoulder). Saved.

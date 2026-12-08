@@ -43,7 +43,12 @@ const HAND := {
 	"rifle": {"name": "RIFLE", "kind": "shell", "damage": 55, "cool": 0.9, "speed": 70.0, "spread": 0.02, "range": 26.0},
 	"mg": {"name": "MACHINE GUN", "kind": "shell", "damage": 11, "cool": 0.11, "speed": 80.0, "spread": 0.05, "range": 18.0, "burst": 10, "reload": 1.6},
 	"laser": {"name": "LASER", "kind": "beam", "damage": 85, "cool": 2.4, "spread": 0.012, "range": 34.0},
+	"sword": {"name": "SWORD", "kind": "melee", "damage": 95, "cool": 1.3, "range": 3.6, "reach": 3.6},
+	"lance": {"name": "LANCE", "kind": "melee", "damage": 125, "cool": 2.6, "range": 5.2, "reach": 5.2, "charge": true},
+	"halberd": {"name": "HALBERD (2 HANDS)", "kind": "melee", "damage": 150, "cool": 2.0, "range": 4.8, "reach": 4.8, "two": true},
 }
+## The halberd's throw: a slash of energy flung off its blade.
+const WAVE := {"name": "HALBERD WAVE", "kind": "wave", "damage": 45, "cool": 3.2, "speed": 34.0, "spread": 0.02, "range": 24.0}
 ## On the shoulder.
 const SHOULDER := {
 	"missiles": {"name": "MISSILE POD", "kind": "missile", "damage": 32, "cool": 4.2, "speed": 22.0, "salvo": 4, "range": 30.0},
@@ -116,6 +121,9 @@ static func random_build(rng: RandomNumberGenerator) -> Dictionary:
 	for slot in SLOTS:
 		var opts := options(slot)
 		b[slot] = opts[rng.randi() % opts.size()]
+	if b.right == "halberd" or b.left == "halberd":  # (two hands)
+		b.right = "halberd"
+		b.left = "halberd"
 	b.name = CODENAMES[rng.randi() % CODENAMES.size()]
 	return b
 
@@ -130,7 +138,7 @@ static func stats(b: Dictionary) -> Dictionary:
 	var fire := 0.0
 	for slot in ["right", "left"]:
 		var w: Dictionary = HAND[b[slot]]
-		fire += w.damage / w.cool * (0.6 if w.has("burst") else 1.0)
+		fire += w.damage / w.cool * (0.6 if w.has("burst") else 1.0) * (0.5 if w.get("two", false) else 1.0)
 	var sh: Dictionary = SHOULDER[b.shoulder]
 	if sh.kind != "none":
 		fire += sh.damage * sh.get("salvo", 1) / sh.cool

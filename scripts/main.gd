@@ -30,6 +30,8 @@ var turn := 0.0
 var cam: Camera3D
 var ui: Control
 var fast := false
+var cam_mode := "orbit"  # orbit (round the fight), iso (high, flat, isometric), behind (over your mech's shoulder)
+const CAM_MODES := ["orbit", "iso", "behind"]
 var fight_t := 0.0
 var result := ""
 var end_wait := 0.0
@@ -203,7 +205,14 @@ func _spawn(b: Dictionary, at: Vector3):
 func cycle(slot: String, step: int) -> void:
 	var opts := Data.options(slot)
 	var at := opts.find(build[slot])
+	var was = build[slot]
 	build[slot] = opts[(at + step + opts.size()) % opts.size()]
+	if slot in ["right", "left"]:  # the halberd takes both hands
+		var other := "left" if slot == "right" else "right"
+		if build[slot] == "halberd":
+			build[other] = "halberd"
+		elif was == "halberd":
+			build[other] = "rifle" if other == "right" else "mg"
 	if me != null:
 		me.queue_free()
 	me = _spawn(build, Vector3(0, 0.05, 0))
@@ -258,15 +267,44 @@ func _clear_fight() -> void:
 
 
 ## Something of the other one's coming at m (inside a second and a half)?
-func incoming(m) -> bool:
+## heavy: only a cannon round or a missile.
+func incoming(m, heavy := false) -> bool:
 	for s in shots:
 		if s.owner == m:
+			continue
+		if heavy and not s.def.kind in ["cannon", "missile"]:
 			continue
 		var to: Vector3 = m.global_position + Vector3(0, 1.5, 0) - s.pos
 		var closing: float = to.dot(s.vel.normalized())
 		if closing > 0.0 and closing < s.vel.length() * 1.5 and (to - s.vel.normalized() * closing).length() < 2.5:
 			return true
 	return false
+
+
+## Is there something in the way between m and its enemy?
+func blocked(m) -> bool:
+	var t = m.target
+	if t == null or not is_instance_valid(t):
+		return false
+	var q := PhysicsRayQueryParameters3D.create(m.global_position + Vector3(0, 2.0, 0), t.global_position + Vector3(0, 2.0, 0))
+	q.exclude = [m.get_rid(), t.get_rid()]
+	return not get_world_3d().direct_space_state.intersect_ray(q).is_empty()
+
+
+## A blade: it lands a moment into the swing, if they're still in reach and
+## in front - a heavy blow, a big shove.
+func melee(m, g: Dictionary) -> void:
+	await get_tree().create_timer(0.18, false).timeout
+	if not is_instance_valid(m) or not m.alive or not is_instance_valid(m.target):
+		return
+	var t = m.target
+	var to: Vector3 = t.global_position - m.global_position
+	var facing: Vector3 = -m.global_transform.basis.z
+	var flat := Vector3(to.x, 0, to.z)
+	if to.length() < g.def.reach + 1.2 and flat.normalized().dot(facing) > 0.4:
+		t.hurt(g.def.damage, flat.normalized() * 60.0 + Vector3(0, 12, 0))
+		_sparks(t.global_position + Vector3(0, 1.8, 0), m.cols[2], 18)
+		_flash(t.global_position + Vector3(0, 1.8, 0), Color(1.0, 0.9, 0.6), 0.9)
 
 
 ## A gun goes off: a shell (or a burst round, or a cannon round), a missile
@@ -290,6 +328,9 @@ func fire(m, g: Dictionary) -> void:
 			for k in d.salvo:
 				var v: Vector3 = (Vector3(0, 1, 0) * 8.0 + (aim - from).normalized() * d.speed * 0.4 + Vector3(rng.randf_range(-4, 4), 0, rng.randf_range(-4, 4)))
 				_shell(m, from, v, d, 3.5, true)
+		"wave":  # the halberd's slash of energy: flat and wide, straight at them
+			var wdir: Vector3 = (aim - from).normalized().rotated(Vector3.UP, rng.randfn(0.0, err))
+			_shell(m, from, wdir * d.speed, d, 1.2, false)
 		_:
 			var travel: float = from.distance_to(aim) / d.speed
 			var lead: Vector3 = aim + t.linear_velocity * travel * 0.8
@@ -307,6 +348,8 @@ func _shell(owner, from: Vector3, vel: Vector3, d: Dictionary, life: float, homi
 		bm.size = Vector3(0.35, 0.35, 0.7)
 	if d.get("burst", 0) > 0:
 		bm.size = Vector3(0.1, 0.1, 0.5)
+	if d.kind == "wave":
+		bm.size = Vector3(1.6, 0.15, 0.4)
 	mi.mesh = bm
 	mi.material_override = _mat(owner.cols[2] if not homing else Color(0.95, 0.95, 0.9), true)
 	mi.position = from
@@ -339,7 +382,7 @@ func _physics_process(dt: float) -> void:
 		if s.homing and s.life < 3.2 and is_instance_valid(s.owner.target):  # missiles: up, then turning onto them
 			var want: Vector3 = (s.owner.target.global_position + Vector3(0, 1.5, 0) - s.pos).normalized() * s.def.speed
 			s.vel = s.vel.lerp(want, minf(1.0, dt * 2.5))
-		elif not s.homing:
+		elif not s.homing and s.def.kind != "wave":
 			s.vel.y -= 2.0 * dt
 		var nxt: Vector3 = s.pos + s.vel * dt
 		var hit := _ray(s.pos, nxt, s.owner)
@@ -488,6 +531,7 @@ func _process(dt: float) -> void:
 func _camera(dt: float) -> void:
 	if mode == "faces":
 		return
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL if cam_mode == "iso" and mode != "garage" else Camera3D.PROJECTION_PERSPECTIVE
 	if mode == "garage":
 		turn += dt * 0.5
 		if me != null and is_instance_valid(me):
@@ -499,10 +543,22 @@ func _camera(dt: float) -> void:
 	var b: Vector3 = foe.global_position if is_instance_valid(foe) else Vector3.ZERO
 	var mid := (a + b) * 0.5
 	var sep := a.distance_to(b)
+	if cam_mode == "iso":  # high and flat: the whole fight, no perspective
+		cam.size = clampf(sep * 0.95 + 9.0, 13.0, 60.0)
+		cam.position = cam.position.lerp(mid + Vector3(-1.0, 1.15, 1.0).normalized() * 90.0, minf(1.0, dt * 3.0))
+		cam.look_at(cam.position - Vector3(-1.0, 1.15, 1.0).normalized(), Vector3.UP)
+		return
 	var ang := fight_t * 0.12
 	var want := mid + Vector3(sin(ang), 0, cos(ang)) * (7.0 + sep * 0.55) + Vector3(0, 3.5 + sep * 0.22, 0)
+	var look_at_pt := mid + Vector3(0, 1.5, 0)
+	if cam_mode == "behind":  # over your mech's shoulder, looking toward the enemy
+		var d := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
+		if d.length() < 0.1:
+			d = Vector3.FORWARD
+		want = a + Vector3(0, 4.2, 0) - d * 8.0 + Vector3(-d.z, 0, d.x) * 1.5
+		look_at_pt = a + d * 6.0 + Vector3(0, 2.0, 0)
 	# (a pillar in the way: come in front of it)
-	var look := mid + Vector3(0, 1.5, 0)
+	var look := look_at_pt
 	var q := PhysicsRayQueryParameters3D.create(look, want)
 	var ex := []
 	for m in [me, foe]:
@@ -535,15 +591,28 @@ func _input(e: InputEvent) -> void:
 					return
 			if fight_rect().has_point(p):
 				_fight()
+			elif cam_rect().has_point(p):
+				_cycle_cam()
 			elif update_rect().has_point(p):
 				update_tap()
 		"fight":
-			if fast_rect().has_point(p):
+			if cam_rect().has_point(p):
+				_cycle_cam()
+			elif fast_rect().has_point(p):
 				fast = not fast
 				Engine.time_scale = 2.0 if fast else 1.0
 		"result":
 			if end_wait <= 0.0:
 				_garage()
+
+
+func _cycle_cam() -> void:
+	cam_mode = CAM_MODES[(CAM_MODES.find(cam_mode) + 1) % CAM_MODES.size()]
+	_save()
+
+
+func cam_rect() -> Rect2:
+	return Rect2(232, 490, 200, 34) if mode == "garage" else Rect2(720, 480, 140, 44)
 
 
 func slot_rects(i: int) -> Array:
@@ -631,6 +700,8 @@ func _draw_garage(ci: CanvasItem) -> void:
 		ci.draw_rect(Rect2(x, 440, 116 * clampf(bars[k][1], 0.05, 1.0), 12), Color(0.45, 0.9, 0.8))
 	panel(ci, fight_rect(), Color(0.85, 0.3, 0.2), Color(1.0, 0.8, 0.5))
 	mid(ci, fight_rect().get_center().x, fight_rect().position.y + 12, "FIGHT!", Color(1, 1, 1), 28)
+	panel(ci, cam_rect(), Color(0.25, 0.25, 0.4, 0.85), Color(0.55, 0.55, 0.8))
+	mid(ci, cam_rect().get_center().x, cam_rect().position.y + 8, "CAMERA: " + cam_mode.to_upper(), Color(1, 1, 1), 16)
 	panel(ci, update_rect(), Color(0.2, 0.3, 0.5, 0.85), Color(0.5, 0.65, 0.85))
 	mid(ci, update_rect().get_center().x, update_rect().position.y + 8, update_label(), Color(1, 1, 1), 16)
 	txt(ci, Vector2(944, 524), "V" + Update.current(), Color(0.85, 0.85, 0.9), 12, true)
@@ -651,6 +722,8 @@ func _draw_fight(ci: CanvasItem) -> void:
 	if mode == "fight":
 		panel(ci, fast_rect(), Color(0.2, 0.25, 0.35, 0.9), Color(0.5, 0.6, 0.75))
 		mid(ci, fast_rect().get_center().x, fast_rect().position.y + 11, "x2" if fast else ">>", Color(1, 1, 1), 22)
+		panel(ci, cam_rect(), Color(0.2, 0.25, 0.35, 0.9), Color(0.5, 0.6, 0.75))
+		mid(ci, cam_rect().get_center().x, cam_rect().position.y + 12, cam_mode.to_upper(), Color(1, 1, 1), 18)
 	if mode == "result":
 		var win := result == "win"
 		mid(ci, 480, 200, "VICTORY!" if win else "DESTROYED", Color(0.5, 1.0, 0.6) if win else Color(1.0, 0.45, 0.4), 60)
@@ -665,7 +738,7 @@ func _save() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses}))
+		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses, "camera": cam_mode}))
 
 
 func _load() -> void:
@@ -683,6 +756,9 @@ func _load() -> void:
 		build.eyes = "bar"
 	build.scheme = int(build.scheme)
 	wins = int(d.get("wins", 0))
+	cam_mode = str(d.get("camera", "orbit"))
+	if not cam_mode in CAM_MODES:
+		cam_mode = "orbit"
 	losses = int(d.get("losses", 0))
 
 

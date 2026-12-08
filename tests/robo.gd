@@ -32,10 +32,18 @@ func _parts() -> void:
 	check(ok, "every part builds into a mech with guns")
 	g.cycle("legs", 1)
 	check(g.build.legs == "tread", "the garage: < > cycles a part", str(g.build.legs))
+	g.build.right = "laser"
+	while g.build.right != "halberd":
+		g.cycle("right", 1)
+	check(g.build.left == "halberd", "  the halberd takes both hands")
+	g.cycle("right", 1)
+	check(g.build.left != "halberd", "  ...and gives the other hand back", str(g.build.left))
 
 
 ## A fight to the end (sped up): one of them blown apart.
 func _fight() -> void:
+	g.build.right = "sword"
+	g.build.left = "rifle"
 	g._fight()
 	Engine.time_scale = 8.0
 	Engine.physics_ticks_per_second = 480
