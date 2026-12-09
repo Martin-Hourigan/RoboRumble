@@ -13,6 +13,7 @@ const Update = preload("res://scripts/update.gd")
 const SAVE := "user://roborumble.json"
 const W := 960.0
 const H := 540.0
+const GARAGE_AT := Vector3(400, 0, 0)  # (the hangar: well away from the arena)
 const HALF := 63.0  # the arena: this far from the middle each way (3 x 3 the first one)
 
 var rng := RandomNumberGenerator.new()
@@ -28,6 +29,7 @@ var beams: Array = []  # [node, life]
 var arcs: Array = []  # [node, material, life] - where a blade went
 var debris: Array = []
 var turn := 0.0
+var tab := 0  # (the garage: which part we're looking at)
 var cam: Camera3D
 var ui: Control
 var fast := false
@@ -53,6 +55,7 @@ var update_note := 0.0
 func _ready() -> void:
 	rng.randomize()
 	_world()
+	_hangar()
 	cam = Camera3D.new()
 	cam.fov = 50.0
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF  # (moved every frame itself)
@@ -200,6 +203,53 @@ func _world() -> void:
 		add_child(pillar)
 
 
+## The hangar: where the mech's built - a bay with a hazard-striped floor,
+## panelled walls, a gantry and catwalk round it, work lights.
+func _hangar() -> void:
+	var h := Node3D.new()
+	h.position = GARAGE_AT
+	add_child(h)
+	var dark := Color(0.2, 0.21, 0.25)
+	var add_box := func(size: Vector3, at: Vector3, col: Color, glow := false):
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = size
+		mi.mesh = bm
+		mi.material_override = _mat(col, glow)
+		mi.position = at
+		h.add_child(mi)
+	add_box.call(Vector3(18, 0.2, 18), Vector3(0, -0.1, 0), Color(0.26, 0.27, 0.3))  # the floor
+	add_box.call(Vector3(5.2, 0.05, 5.2), Vector3(0, 0.02, 0), Color(0.33, 0.34, 0.38))  # the bay pad
+	for k in 12:  # hazard stripes round the pad
+		var t := float(k) / 12.0 * 4.0
+		for side in 4:
+			var along := -2.6 + fmod(t * 1.3, 5.2)
+			var at := Vector3(along, 0.06, 2.75) if side == 0 else (Vector3(along, 0.06, -2.75) if side == 1 else (Vector3(2.75, 0.06, along) if side == 2 else Vector3(-2.75, 0.06, along)))
+			var sz := Vector3(0.35, 0.03, 0.3) if side < 2 else Vector3(0.3, 0.03, 0.35)
+			add_box.call(sz, at, Color(0.95, 0.75, 0.15) if k % 2 == 0 else Color(0.1, 0.1, 0.12))
+	add_box.call(Vector3(18, 10, 0.4), Vector3(0, 5, 6.5), Color(0.32, 0.34, 0.4))  # back wall
+	for k in 5:  # its panels
+		add_box.call(Vector3(3.0, 7.5, 0.15), Vector3(-6 + k * 3.0, 4.5, 6.25), Color(0.38, 0.4, 0.46) if k % 2 == 0 else Color(0.35, 0.37, 0.43))
+	add_box.call(Vector3(18, 0.5, 0.3), Vector3(0, 8.8, 6.2), Color(0.85, 0.65, 0.15))  # a yellow beam
+	for side in [-1, 1]:
+		add_box.call(Vector3(0.4, 10, 18), Vector3(8.5 * side, 5, 0), Color(0.3, 0.32, 0.38))  # side walls
+		add_box.call(Vector3(0.35, 7, 0.35), Vector3(2.6 * side, 3.5, 1.6), dark)  # gantry uprights
+		add_box.call(Vector3(0.35, 7, 0.35), Vector3(2.6 * side, 3.5, 4.0), dark)
+		add_box.call(Vector3(0.2, 0.2, 2.4), Vector3(2.6 * side, 5.3, 2.8), Color(0.85, 0.65, 0.15))  # rails
+		add_box.call(Vector3(0.06, 0.06, 0.06), Vector3(2.6 * side, 7.1, 1.6), Color(1, 0.4, 0.2), true)  # warning lamps
+	add_box.call(Vector3(5.6, 0.25, 2.4), Vector3(0, 5.0, 2.8), dark)  # the catwalk behind it
+	add_box.call(Vector3(5.6, 0.35, 0.35), Vector3(0, 7.0, 1.6), dark)  # the gantry top
+	add_box.call(Vector3(3.0, 0.12, 0.5), Vector3(0, 9.4, -1.0), Color(0.95, 0.95, 0.85), true)  # a light strip
+	var lamp := SpotLight3D.new()
+	lamp.position = Vector3(0, 9.0, -2.5)
+	lamp.rotation = Vector3(deg_to_rad(-70), 0, 0)
+	lamp.spot_range = 16.0
+	lamp.spot_angle = 40.0
+	lamp.light_energy = 2.2
+	lamp.light_color = Color(1.0, 0.95, 0.85)
+	h.add_child(lamp)
+
+
 const METAL = preload("res://scripts/metal.gdshader")
 
 
@@ -228,7 +278,7 @@ func _mat(c: Color, glow := false) -> Material:
 func _garage() -> void:
 	_clear_fight()
 	mode = "garage"
-	me = _spawn(build, Vector3(0, 0.05, 0))
+	me = _spawn(build, GARAGE_AT + Vector3(0, 0.05, 0))
 	me.freeze = true
 	me.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF  # (the turntable turns it every frame)
 	Engine.time_scale = 1.0
@@ -246,8 +296,13 @@ func _spawn(b: Dictionary, at: Vector3):
 func cycle(slot: String, step: int) -> void:
 	var opts := Data.options(slot)
 	var at := opts.find(build[slot])
+	choose(slot, opts[(at + step + opts.size()) % opts.size()])
+
+
+## Fit a part (and rebuild the mech on its stand).
+func choose(slot: String, id) -> void:
 	var was = build[slot]
-	build[slot] = opts[(at + step + opts.size()) % opts.size()]
+	build[slot] = id
 	if slot in ["right", "left"]:  # the halberd takes both hands
 		var other := "left" if slot == "right" else "right"
 		if build[slot] == "halberd":
@@ -256,7 +311,7 @@ func cycle(slot: String, step: int) -> void:
 			build[other] = "rifle" if other == "right" else "mg"
 	if me != null:
 		me.queue_free()
-	me = _spawn(build, Vector3(0, 0.05, 0))
+	me = _spawn(build, GARAGE_AT + Vector3(0, 0.05, 0))
 	me.freeze = true
 	me.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	me.rotation.y = turn
@@ -697,18 +752,24 @@ func _camera(dt: float) -> void:
 		return
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL if cam_mode == "iso" and mode != "garage" else Camera3D.PROJECTION_PERSPECTIVE
 	if mode == "garage":
-		turn += dt * 0.5
+		turn += dt
 		if me != null and is_instance_valid(me):
-			me.rotation.y = turn
-		cam.position = Vector3(-2.6, 3.4, -8.5).rotated(Vector3.UP, 0.25)
-		cam.look_at(Vector3(-2.2, 2.2, 0), Vector3.UP)
+			me.rotation.y = sin(turn * 0.35) * 0.7
+		var slot: String = Data.SLOTS[tab]
+		var focus: Array = {"legs": [2.3, 8.2], "core": [2.8, 7.0], "plating": [2.8, 7.0], "head": [3.8, 4.6], "eyes": [3.8, 3.8],
+			"arms": [2.9, 7.0], "right": [2.6, 6.6], "left": [2.6, 6.6], "shoulder": [3.4, 6.8]}.get(slot, [2.5, 9.5])
+		var look: Vector3 = GARAGE_AT + Vector3(-0.6, focus[0] - 0.6, 0)  # (the mech up and right, clear of the cards)
+		var want: Vector3 = look + Vector3(0.35, 0.18, -1.0).normalized() * float(focus[1])
+		cam.position = cam.position.lerp(want, minf(1.0, dt * 4.0))
+		cam_look = cam_look.lerp(look, minf(1.0, dt * 4.0))
+		cam.look_at(cam_look, Vector3.UP)
 		return
 	var a: Vector3 = me.get_global_transform_interpolated().origin if is_instance_valid(me) else Vector3.ZERO
 	var b: Vector3 = foe.get_global_transform_interpolated().origin if is_instance_valid(foe) else Vector3.ZERO
 	var mid := (a + b) * 0.5
 	var sep := a.distance_to(b)
 	if cam_mode == "iso":  # high and flat: the whole fight, no perspective
-		cam.size = clampf(sep * 0.95 + 9.0, 13.0, 60.0)
+		cam.size = clampf(sep * 0.75 + 5.0, 8.0, 60.0)
 		cam.position = cam.position.lerp(mid + Vector3(-1.0, 1.15, 1.0).normalized() * 90.0, minf(1.0, dt * 3.0))
 		cam.look_at(cam.position - Vector3(-1.0, 1.15, 1.0).normalized(), Vector3.UP)
 		return
@@ -751,12 +812,14 @@ func _input(e: InputEvent) -> void:
 	match mode:
 		"garage":
 			for i in Data.SLOTS.size():
-				var r := slot_rects(i)
-				if r[0].has_point(p):
-					cycle(Data.SLOTS[i], -1)
+				if tab_rect(i).has_point(p):
+					tab = i
 					return
-				if r[1].has_point(p):
-					cycle(Data.SLOTS[i], 1)
+			var slot: String = Data.SLOTS[tab]
+			var opts := Data.options(slot)
+			for i in opts.size():
+				if card_rect(i, opts.size()).has_point(p):
+					choose(slot, opts[i])
 					return
 			if fight_rect().has_point(p):
 				_fight()
@@ -781,20 +844,29 @@ func _cycle_cam() -> void:
 
 
 func cam_rect() -> Rect2:
-	return Rect2(232, 490, 200, 34) if mode == "garage" else Rect2(720, 480, 140, 44)
+	return Rect2(646, 14, 146, 30) if mode == "garage" else Rect2(720, 480, 140, 44)
 
 
-func slot_rects(i: int) -> Array:
-	var y := 60.0 + i * 39.6
-	return [Rect2(560, y, 44, 35), Rect2(900, y, 44, 35)]
+## The garage: the parts down the left; the choices for the one picked, as
+## cards along the bottom.
+func tab_rect(i: int) -> Rect2:
+	return Rect2(14, 62 + i * 40.0, 170, 36)
+
+
+func card_rect(i: int, n: int) -> Rect2:
+	var w := 118.0
+	var row := i / 4
+	var col := i % 4
+	var y := 418.0 if n <= 4 else 362.0 + row * 56.0
+	return Rect2(198 + col * (w + 6), y, w, 50)
 
 
 func fight_rect() -> Rect2:
-	return Rect2(700, 470, 244, 54)
+	return Rect2(704, 470, 242, 56)
 
 
 func update_rect() -> Rect2:
-	return Rect2(16, 490, 200, 34)
+	return Rect2(800, 14, 146, 30)
 
 
 func fast_rect() -> Rect2:
@@ -842,38 +914,69 @@ func _draw_ui(ci: CanvasItem) -> void:
 
 
 func _draw_garage(ci: CanvasItem) -> void:
-	txt(ci, Vector2(20, 14), "ROBO RUMBLE", Color(1.0, 0.85, 0.3), 34)
-	txt(ci, Vector2(22, 58), "WINS %d   LOSSES %d" % [wins, losses], Color(0.95, 0.95, 1.0), 18)
-	panel(ci, Rect2(548, 14, 400, 450), Color(0.08, 0.09, 0.14, 0.82), Color(0.4, 0.8, 0.75))
-	mid(ci, 748, 26, "GARAGE  -  %s" % build.get("name", "ROOKIE"), Color(0.6, 1.0, 0.9), 22)
-	var labels := {"legs": "LEGS", "core": "CORE", "plating": "PLATING", "head": "HEAD", "eyes": "EYES", "arms": "ARMS", "right": "RIGHT HAND", "left": "LEFT HAND", "shoulder": "SHOULDER", "scheme": "PAINT"}
-	for i in Data.SLOTS.size():
-		var slot: String = Data.SLOTS[i]
-		var r := slot_rects(i)
-		for k in 2:
-			panel(ci, r[k], Color(0.2, 0.25, 0.35), Color(0.5, 0.6, 0.75))
-			mid(ci, r[k].get_center().x, r[k].position.y + 7, "<" if k == 0 else ">", Color(1, 1, 1), 24)
-		txt(ci, Vector2(616, r[0].position.y - 1), labels[slot], Color(0.6, 0.65, 0.75), 13)
-		txt(ci, Vector2(616, r[0].position.y + 14), Data.part_name(slot, build[slot]), Color(1, 1, 1), 18)
+	txt(ci, Vector2(16, 12), "ROBO RUMBLE", Color(1.0, 0.85, 0.3), 26)
+	txt(ci, Vector2(250, 18), "HANGAR - %s   W%d  L%d" % [build.get("name", "ROOKIE"), wins, losses], Color(0.9, 0.92, 1.0), 16)
+	var names := {"legs": "LEGS", "core": "CORE", "plating": "PLATING", "head": "HEAD", "eyes": "EYES", "arms": "ARMS", "right": "RIGHT HAND",
+		"left": "LEFT HAND", "shoulder": "SHOULDER", "scheme": "PAINT", "chip": "PILOT CHIP"}
+	for i in Data.SLOTS.size():  # the parts, down the left
+		var r := tab_rect(i)
+		var on := i == tab
+		panel(ci, r, Color(0.72, 0.42, 0.08, 0.95) if on else Color(0.1, 0.11, 0.16, 0.85), Color(1.0, 0.85, 0.4) if on else Color(0.4, 0.45, 0.55))
+		txt(ci, r.position + Vector2(10, 3), names[Data.SLOTS[i]], Color(1.0, 0.9, 0.6) if on else Color(0.65, 0.7, 0.8), 12)
+		txt(ci, r.position + Vector2(10, 17), Data.part_name(Data.SLOTS[i], build[Data.SLOTS[i]]).replace(" (2 HANDS)", ""), Color(1, 1, 1), 14)
+	# the choices for the one picked, as cards
+	var slot: String = Data.SLOTS[tab]
+	var opts := Data.options(slot)
+	var top := card_rect(0, opts.size()).position.y
+	panel(ci, Rect2(192, top - 34, 500, 540 - top + 28), Color(0.07, 0.08, 0.12, 0.85), Color(0.9, 0.65, 0.2))
+	txt(ci, Vector2(204, top - 30), names[slot] + "  -  " + _about(slot, build[slot]), Color(1.0, 0.85, 0.4), 15)
+	for i in opts.size():
+		var r := card_rect(i, opts.size())
+		var on: bool = str(opts[i]) == str(build[slot])
+		panel(ci, r, Color(0.25, 0.5, 0.5, 0.95) if on else Color(0.15, 0.17, 0.24, 0.95), Color(0.6, 1.0, 0.9) if on else Color(0.4, 0.45, 0.55))
+		var nm := Data.part_name(slot, opts[i]).replace(" (2 HANDS)", "").replace(" PLATING", "").replace(" CHIP", "").replace(" HEAD", "").replace(" ARMS", "").replace(" LEGS", "")
+		mid(ci, r.get_center().x, r.position.y + 7, nm, Color(1, 1, 1), 14)
 		if slot == "scheme":
-			var sch: Array = Data.SCHEMES[int(build.scheme)]
+			var sch: Array = Data.SCHEMES[int(opts[i])]
 			for k in 3:
-				ci.draw_rect(Rect2(820 + k * 24, r[0].position.y + 12, 20, 20), Color(sch[k]))
+				ci.draw_rect(Rect2(r.position.x + 22 + k * 26, r.position.y + 27, 22, 14), Color(sch[k]))
+	# the numbers, on the right
+	panel(ci, Rect2(704, 54, 242, 200), Color(0.07, 0.08, 0.12, 0.85), Color(0.4, 0.8, 0.75))
 	var st := Data.stats(build)
-	var bars := [["ARMOUR", st.armour / 820.0], ["SPEED", st.speed / 13.0], ["FIREPOWER", st.firepower / 260.0], ["AIM", st.aim / 1.15]]
+	var bars := [["ARMOUR", st.armour / 900.0], ["SPEED", st.speed / 13.0], ["FIREPOWER", st.firepower / 260.0], ["AIM", st.aim / 1.15]]
 	for k in bars.size():
-		var y := 440.0 + k * 0.0
-		var x := 20.0 + k * 130.0
-		txt(ci, Vector2(x, 420), bars[k][0], Color(0.8, 0.85, 0.95), 14)
-		ci.draw_rect(Rect2(x, 440, 116, 12), Color(0.1, 0.1, 0.15, 0.8))
-		ci.draw_rect(Rect2(x, 440, 116 * clampf(bars[k][1], 0.05, 1.0), 12), Color(0.45, 0.9, 0.8))
+		var y := 64.0 + k * 44.0
+		txt(ci, Vector2(716, y), bars[k][0], Color(0.8, 0.85, 0.95), 13)
+		ci.draw_rect(Rect2(716, y + 18, 218, 12), Color(0.1, 0.1, 0.15, 0.9))
+		ci.draw_rect(Rect2(716, y + 18, 218 * clampf(bars[k][1], 0.04, 1.0), 12), Color(0.45, 0.9, 0.8))
 	panel(ci, fight_rect(), Color(0.85, 0.3, 0.2), Color(1.0, 0.8, 0.5))
 	mid(ci, fight_rect().get_center().x, fight_rect().position.y + 12, "FIGHT!", Color(1, 1, 1), 28)
 	panel(ci, cam_rect(), Color(0.25, 0.25, 0.4, 0.85), Color(0.55, 0.55, 0.8))
-	mid(ci, cam_rect().get_center().x, cam_rect().position.y + 8, "CAMERA: " + cam_mode.to_upper(), Color(1, 1, 1), 16)
+	mid(ci, cam_rect().get_center().x, cam_rect().position.y + 7, "CAMERA: " + cam_mode.to_upper(), Color(1, 1, 1), 13)
 	panel(ci, update_rect(), Color(0.2, 0.3, 0.5, 0.85), Color(0.5, 0.65, 0.85))
-	mid(ci, update_rect().get_center().x, update_rect().position.y + 8, update_label(), Color(1, 1, 1), 16)
-	txt(ci, Vector2(944, 524), "V" + Update.current(), Color(0.85, 0.85, 0.9), 12, true)
+	mid(ci, update_rect().get_center().x, update_rect().position.y + 7, update_label(), Color(1, 1, 1), 13)
+	txt(ci, Vector2(944, 452), "V" + Update.current(), Color(0.85, 0.85, 0.9), 12, true)
+
+
+## A line about the part fitted.
+func _about(slot: String, id) -> String:
+	match slot:
+		"legs":
+			return Data.LEGS[id].about
+		"chip":
+			return Data.CHIPS[id].about
+		"head":
+			return "AIM x%.2f" % Data.HEADS[id].aim
+		"plating":
+			return "ARMOUR x%.2f" % Data.PLATING[id].armour
+		"right", "left":
+			var d: Dictionary = Data.HAND[id]
+			return "MELEE - REACH %.0f" % d.reach if d.kind == "melee" else "%s - RANGE %.0f" % [d.name, d.range]
+		"shoulder":
+			return "ON THE SHOULDER"
+		"scheme":
+			return "ITS COLOURS"
+	return Data.part_name(slot, id)
 
 
 func _draw_fight(ci: CanvasItem) -> void:
@@ -925,6 +1028,8 @@ func _load() -> void:
 		build.eyes = "bar"
 	if not build.has("plating"):
 		build.plating = "faceted"
+	if not build.has("chip"):
+		build.chip = "skirmish"
 	build.scheme = int(build.scheme)
 	wins = int(d.get("wins", 0))
 	cam_mode = str(d.get("camera", "orbit"))

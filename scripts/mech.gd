@@ -23,6 +23,7 @@ var strafe_t := 0.0
 var dash_t := 2.0
 var phase := 0.0
 var aim_k := 1.0
+var rng_phase := 0.0
 var energy := 100.0
 var max_energy := 100.0
 var flying := false
@@ -44,6 +45,7 @@ func setup(b: Dictionary, seed_value: int) -> void:
 	max_hp = (core.hp * Data.PLATING[b.get("plating", "block")].armour + legs.armour) * 2.5  # (long enough to watch)
 	hp = max_hp
 	aim_k = Data.HEADS[b.head].aim
+	rng_phase = rng.randf() * 7.0
 	max_energy = Data.ENERGY[b.core]
 	energy = max_energy
 	mass = 40.0 * legs.mass * core.mass
@@ -590,7 +592,13 @@ func liked_range() -> float:
 			n += 1
 	if reach > 0.0 and (n == 0 or energy > max_energy * 0.3):  # (close in to cut them - while there's the energy to)
 		return reach * 0.6
-	return r / maxf(1.0, n) * 0.7 if n > 0 else reach * 0.6
+	var chip: Dictionary = Data.CHIPS[build_data.get("chip", "skirmish")]
+	var k: float = chip.range
+	if chip.get("swing", false):  # (skirmish: in close to fire, then back out, in turns)
+		k *= 0.55 if fmod(Time.get_ticks_msec() / 1000.0 + rng_phase, 7.0) < 3.0 else 1.25
+	if chip.get("cautious", false) and hp < max_hp * 0.5:
+		k *= 1.4
+	return (r / maxf(1.0, n) * 0.7 if n > 0 else reach * 0.6) * k
 
 
 func melee_reach() -> float:
@@ -610,9 +618,10 @@ func think(dt: float) -> void:
 	var dist := to.length()
 	var fwd := to / maxf(0.01, dist)
 	var side := Vector3(-fwd.z, 0, fwd.x)
+	var chip: Dictionary = Data.CHIPS[build_data.get("chip", "skirmish")]
 	strafe_t -= dt
 	if strafe_t <= 0.0:
-		strafe_t = rng.randf_range(1.2, 3.0)
+		strafe_t = rng.randf_range(1.2, 3.0) / chip.strafe
 		strafe = -strafe if rng.randf() < 0.6 else strafe
 	var want: Vector3 = side * strafe * legs.speed * 0.8
 	var gap := dist - liked_range()
@@ -639,7 +648,8 @@ func think(dt: float) -> void:
 	var heavy: bool = arena != null and arena.incoming(self, true)
 	var over_tank: bool = target.build_data.get("legs", "") == "tread"
 	var closing_in: bool = melee_reach() > 0.0 and liked_range() < 4.0
-	var reason := blocked or heavy or (over_tank and not closing_in)
+	var keen: bool = chip.fly > 0.5 and energy > max_energy * 0.45  # (a sky ace: up whenever it can)
+	var reason: bool = blocked or heavy or (over_tank and not closing_in and chip.fly > -0.4) or keen
 	if legs.fly > 0.0:
 		if not flying and reason and energy > max_energy * 0.35 and fly_t <= 0.0:
 			flying = true
@@ -666,7 +676,7 @@ func think(dt: float) -> void:
 		dash_t -= dt
 		var charge_in: bool = melee_reach() > 0.0 and liked_range() < 4.0 and dist > melee_reach() * 1.8
 		if incoming or dash_t <= 0.0 or charge_in:
-			dash_t = rng.randf_range(2.5, 5.0)
+			dash_t = rng.randf_range(2.5, 5.0) / chip.dash
 			dash_cd = 0.8
 			energy -= Data.COST.dash
 			flare = 0.3

@@ -6,7 +6,7 @@ config_version=5
 
 config/name="Robo Rumble"
 config/description="Build a mech, watch it fight."
-config/version="0.7"
+config/version="0.8"
 run/main_scene="res://scenes/main.tscn"
 config/icon="res://icon.png"
 

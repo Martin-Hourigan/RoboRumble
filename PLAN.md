@@ -80,3 +80,8 @@ An original game; no names, looks or parts lifted from any existing robot-battle
 - **Less plastic:** a painted-metal shader with grime and fake AO, a procedural sky, filmic tonemap, glow.
 - **Flat shading** everywhere (no rounding).
 - **Physics interpolation,** plus a smoothed, eased behind camera (no judder).
+
+### v0.8 (Martin, 2026-12-09)
+- **ISO** closer (size = sep*0.75+5, min 8), still zooming out as they spread apart.
+- **PILOT CHIP** (personality): SKIRMISH (in to fire, back out, ~7 s cycle; the default), BRAWLER (range x0.45, charges, dashes a lot, stays grounded), MARKSMAN (x1.35, slow strafing), BULWARK (backs off when hurt), SKY ACE (flies whenever energy > 45%).
+- **HANGAR GARAGE** (at GARAGE_AT 400,0,0): hazard-striped bay, panelled walls, gantry and catwalk, a work spotlight. Part tabs on the left, option cards along the bottom, stats on the right. The camera moves to the selected part.

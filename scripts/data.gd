@@ -16,6 +16,16 @@ const CORES := {
 	"medium": {"name": "MEDIUM CORE", "hp": 420, "mass": 1.0, "w": 1.7, "h": 1.25},
 	"heavy": {"name": "HEAVY CORE", "hp": 560, "mass": 1.3, "w": 2.1, "h": 1.4},
 }
+## The pilot chip: its personality - how it fights. range: how far it likes
+## to be (x its guns' liking); strafe: how often it switches; dash: how often
+## it dodges; fly: how keen to take to the air; cautious: backs off when hurt.
+const CHIPS := {
+	"skirmish": {"name": "SKIRMISH CHIP", "about": "HIT AND RUN: IN TO FIRE, BACK OUT", "range": 1.0, "strafe": 1.0, "dash": 1.4, "fly": 0.0, "swing": true},
+	"brawler": {"name": "BRAWLER CHIP", "about": "WANTS IT CLOSE. CHARGES IN", "range": 0.45, "strafe": 1.3, "dash": 1.5, "fly": -0.5},
+	"marksman": {"name": "MARKSMAN CHIP", "about": "HANGS BACK AT LONG RANGE. PATIENT", "range": 1.35, "strafe": 0.55, "dash": 0.8, "fly": 0.0},
+	"bulwark": {"name": "BULWARK CHIP", "about": "CAUTIOUS. BACKS OFF WHEN HURT", "range": 1.05, "strafe": 0.8, "dash": 0.9, "fly": -0.3, "cautious": true},
+	"ace": {"name": "SKY ACE CHIP", "about": "LOVES THE AIR. FLIES WHENEVER IT CAN", "range": 0.9, "strafe": 1.1, "dash": 1.2, "fly": 1.0},
+}
 ## The plating over the core's frame: how much it covers (its armour).
 const PLATING := {
 	"bare": {"name": "BARE FRAME", "armour": 0.8},
@@ -78,7 +88,7 @@ const SCHEMES := [
 	["a8b0bc", "5a6470", "ff9a30"],
 	["c83a6a", "f0d8e0", "80ffe0"],
 ]
-const SLOTS := ["legs", "core", "plating", "head", "eyes", "arms", "right", "left", "shoulder", "scheme"]
+const SLOTS := ["legs", "core", "plating", "head", "eyes", "arms", "right", "left", "shoulder", "scheme", "chip"]
 
 const CODENAMES := ["GRIMHOUND", "VALKYR", "IRONCLAD", "NIGHTJAR", "BRAWLER", "KESTREL", "MAULER", "SPECTRE", "RAMPART", "VORTEX",
 	"HALBERD", "CINDER", "TALON", "BASTION", "WRAITH", "ORION"]
@@ -94,6 +104,8 @@ static func options(slot: String) -> Array:
 			return HEADS.keys()
 		"plating":
 			return PLATING.keys()
+		"chip":
+			return CHIPS.keys()
 		"arms":
 			return ARMS.keys()
 		"eyes":
@@ -115,6 +127,8 @@ static func part_name(slot: String, id) -> String:
 			return HEADS[id].name
 		"plating":
 			return PLATING[id].name
+		"chip":
+			return CHIPS[id].name
 		"arms":
 			return ARMS[id].name
 		"eyes":
@@ -139,7 +153,7 @@ static func random_build(rng: RandomNumberGenerator) -> Dictionary:
 
 
 static func default_build() -> Dictionary:
-	return {"legs": "skate", "core": "medium", "plating": "faceted", "head": "visor", "eyes": "bar", "arms": "swept", "right": "rifle", "left": "mg", "shoulder": "missiles", "scheme": 0, "name": "ROOKIE"}
+	return {"legs": "skate", "core": "medium", "plating": "faceted", "head": "visor", "eyes": "bar", "arms": "swept", "right": "rifle", "left": "mg", "shoulder": "missiles", "scheme": 0, "chip": "skirmish", "name": "ROOKIE"}
 
 
 ## The numbers, for the garage's bars.
