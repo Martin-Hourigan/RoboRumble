@@ -57,6 +57,7 @@ func setup(b: Dictionary, seed_value: int) -> void:
 	var sch: Array = Data.SCHEMES[int(b.scheme) % Data.SCHEMES.size()]
 	cols = [Color(sch[0]), Color(sch[1]), Color(sch[2])]
 	visual = Node3D.new()
+	visual.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF  # (posed every frame, not on the physics steps)
 	add_child(visual)
 	var hip := _build_legs(b.legs)
 	var top := _build_core(b, hip)
@@ -70,18 +71,27 @@ func setup(b: Dictionary, seed_value: int) -> void:
 
 # ── Its shape ────────────────────────────────────────────────────────────────
 
-func _mat(c: Color, glow := false) -> StandardMaterial3D:
+const METAL = preload("res://scripts/metal.gdshader")
+
+
+## Painted metal for the parts (a sheen, faint wear, darker underneath); the
+## glowing bits: flat light.
+func _mat(c: Color, glow := false) -> Material:
 	var key := c.to_html() + ("g" if glow else "")
 	if not _mats.has(key):
-		var m := StandardMaterial3D.new()
-		m.albedo_color = c
-		m.roughness = 0.85
 		if glow:
-			m.emission_enabled = true
-			m.emission = c
-			m.emission_energy_multiplier = 1.6
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_mats[key] = m
+			var g := StandardMaterial3D.new()
+			g.albedo_color = c
+			g.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_mats[key] = g
+		else:
+			var m := ShaderMaterial.new()
+			m.shader = METAL
+			m.set_shader_parameter("base", c)
+			var dark := c.get_luminance() < 0.3  # (the dark frame and guns: more bare metal)
+			m.set_shader_parameter("metal", 0.75 if dark else 0.45)
+			m.set_shader_parameter("rough", 0.42 if dark else 0.5)
+			_mats[key] = m
 	return _mats[key]
 
 
@@ -91,6 +101,8 @@ func box(parent: Node3D, size: Vector3, at: Vector3, c: Color, rot := Vector3.ZE
 	bm.size = size
 	mi.mesh = bm
 	mi.material_override = _mat(c, glow)
+	if glow:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = at
 	mi.rotation = rot
 	parent.add_child(mi)
@@ -123,6 +135,52 @@ func cyl(parent: Node3D, r: float, h: float, at: Vector3, c: Color, rot := Vecto
 	mi.rotation = rot
 	parent.add_child(mi)
 	return mi
+
+
+## A lofted solid: a polygon at the bottom (y0) to another at the top (y1),
+## each a ring of (x, z) points, the same count - flat-faced, so a chest can
+## narrow to the waist, come to a point at the front, flare at the shoulders.
+func loft(parent: Node3D, low: Array, high: Array, y0: float, y1: float, c: Color, at := Vector3.ZERO, rot := Vector3.ZERO) -> MeshInstance3D:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := low.size()
+	var a := []
+	var b := []
+	for i in n:
+		a.append(Vector3(low[i].x, y0, low[i].y))
+		b.append(Vector3(high[i].x, y1, high[i].y))
+	var tri := func(p0: Vector3, p1: Vector3, p2: Vector3):
+		var nn := (p1 - p0).cross(p2 - p0).normalized()
+		for p in [p0, p1, p2]:
+			st.set_normal(nn)
+			st.add_vertex(p)
+	for i in n:
+		var j := (i + 1) % n
+		tri.call(a[i], b[i], b[j])
+		tri.call(a[i], b[j], a[j])
+	var ca := Vector3.ZERO
+	var cb := Vector3.ZERO
+	for i in n:
+		ca += a[i] / n
+		cb += b[i] / n
+	for i in n:  # the caps
+		var j := (i + 1) % n
+		tri.call(ca, a[j], a[i])
+		tri.call(cb, b[i], b[j])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _mat(c)  # (drawn both sides: whichever way round the points went)
+	mi.position = at
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+
+static func ring(pts: Array, sx: float, sz: float) -> Array:
+	var out := []
+	for p in pts:
+		out.append(Vector2(p.x * sx, p.y * sz))
+	return out
 
 
 ## A joint: a small diamond connecting two parts (an octahedron - angular).
@@ -203,6 +261,9 @@ func _build_legs(kind: String) -> float:
 				knee.position = Vector3(0, -0.8, 0)
 				hipj.add_child(knee)
 				joint(knee, 0.18, Vector3.ZERO)  # the knee
+				box(hipj, Vector3(0.36, 0.5, 0.1), Vector3(0, -0.35, -0.27), a.lightened(0.05), Vector3(-0.15, 0, 0))  # a thigh plate, angled
+				pyr(knee, 0.2, 0.35, Vector3(0, 0.05, -0.22), b, Vector3(-PI * 0.5, PI * 0.25, 0))  # the knee guard, pointing forward
+				box(knee, Vector3(0.3, 0.55, 0.08), Vector3(0, -0.35, -0.2), b.darkened(0.1), Vector3(0.18, 0, 0))  # a shin plate
 				var shin := MeshInstance3D.new()  # the shin: slimming down to a narrow tip (no foot - they skate on it)
 				var sm := CylinderMesh.new()
 				sm.top_radius = 0.27
@@ -245,30 +306,43 @@ func _build_core(b: Dictionary, hip: float) -> float:
 	var a: Color = cols[0]
 	var c2: Color = cols[1]
 	var cy := hip + h * 0.5
-	# the frame (its size from the core), the plating over it
+	# the frame (its size from the core) - tapering to the waist - and the
+	# plating over it: broad at the shoulders, narrow at the waist, the
+	# front angled out to a ridge or a point (never a plain box)
 	var frame_c := Color(0.22, 0.22, 0.27)
-	box(visual, Vector3(w * 0.82, h * 0.92, 0.82), Vector3(0, cy, 0), frame_c)
+	var hw := w * 0.5
+	var y0 := cy - h * 0.5
+	var y1 := cy + h * 0.5
+	var oct := [Vector2(-hw, 0.4), Vector2(-hw, -0.15), Vector2(-hw * 0.55, -0.45), Vector2(hw * 0.55, -0.45), Vector2(hw, -0.15), Vector2(hw, 0.4), Vector2(hw * 0.5, 0.5), Vector2(-hw * 0.5, 0.5)]
+	loft(visual, ring(oct, 0.5, 0.75), ring(oct, 0.8, 0.85), y0, y1 - 0.05, frame_c)  # the frame
 	match b.get("plating", "block"):
-		"bare":  # a few plates, the frame showing between
-			box(visual, Vector3(w * 0.6, h * 0.42, 0.12), Vector3(0, cy + h * 0.15, -0.46), a)
+		"bare":  # a few angled plates, the frame showing between
+			loft(visual, ring(oct, 0.6, 0.9), ring(oct, 0.78, 1.0), cy + h * 0.05, y1 - 0.08, a)  # a breastplate
 			for side in [-1, 1]:
-				box(visual, Vector3(0.1, h * 0.6, 0.6), Vector3(w * 0.42 * side, cy, 0), a.darkened(0.1))
-				box(visual, Vector3(w * 0.18, 0.08, 0.86), Vector3(w * 0.25 * side, cy - h * 0.3, 0), c2)  # ribs of the frame
-			box(visual, Vector3(w * 0.3, 0.12, 0.14), Vector3(0, cy - h * 0.2, -0.44), cols[2], Vector3.ZERO, true)
-		"faceted":  # angled plates, a keel down the chest
-			box(visual, Vector3(w * 0.9, h * 0.86, 0.9), Vector3(0, cy, 0), a)
-			wedge(visual, Vector3(w * 0.7, 0.45, h * 0.8), Vector3(0, cy + h * 0.05, -0.62), c2, Vector3(-PI * 0.5, 0, 0))  # the keel
-			for side in [-1, 1]:
-				box(visual, Vector3(0.16, h * 0.8, 0.85), Vector3(w * 0.47 * side, cy, -0.05), a.darkened(0.08), Vector3(0, 0.35 * side, 0))  # angled flanks
-				box(visual, Vector3(w * 0.45, 0.16, 0.7), Vector3(w * 0.22 * side, cy + h * 0.48, 0), c2, Vector3(0, 0, -0.3 * side))  # sloped collar
-			box(visual, Vector3(w * 0.26, 0.1, 0.12), Vector3(0, cy - h * 0.3, -0.5), cols[2], Vector3.ZERO, true)
-		_:  # block: a slab
-			box(visual, Vector3(w, h, 1.0), Vector3(0, cy, 0), a)  # the chest
-			box(visual, Vector3(w * 0.55, h * 0.45, 0.12), Vector3(0, cy + h * 0.1, -0.52), c2)  # a chest plate
-			box(visual, Vector3(w * 0.3, 0.12, 0.14), Vector3(0, cy - h * 0.25, -0.52), cols[2], Vector3.ZERO, true)  # a vent glowing
+				box(visual, Vector3(w * 0.18, 0.08, 0.86), Vector3(w * 0.22 * side, cy - h * 0.22, 0), c2, Vector3(0, 0, 0.25 * side))  # ribs
+			box(visual, Vector3(w * 0.25, 0.1, 0.1), Vector3(0, cy - h * 0.05, -0.47), cols[2], Vector3.ZERO, true)
+		"faceted":  # a chevron chest: the front comes to a point, wide at the shoulders
+			var chev := [Vector2(-hw, 0.45), Vector2(-hw * 1.05, -0.05), Vector2(-hw * 0.45, -0.45), Vector2(0, -0.78), Vector2(hw * 0.45, -0.45), Vector2(hw * 1.05, -0.05), Vector2(hw, 0.45), Vector2(0, 0.55)]
+			loft(visual, ring(chev, 0.62, 0.8), chev, y0 + h * 0.15, y1, a)  # the chest: flaring out to the top
+			loft(visual, ring(chev, 0.5, 0.55), ring(chev, 0.62, 0.65), y0 + h * 0.45, y1 - 0.02, c2, Vector3(0, 0.0, -0.12))  # the front plate, on the point
+			box(visual, Vector3(w * 0.22, 0.08, 0.1), Vector3(0, cy - h * 0.18, -0.66), cols[2], Vector3(0.3, 0, 0), true)  # a vent below the point
+			for side in [-1, 1]:  # the collar plates, sloping up to the neck
+				box(visual, Vector3(hw * 0.75, 0.14, 0.6), Vector3(hw * 0.42 * side, y1 + 0.02, -0.05), c2, Vector3(0, 0, -0.32 * side))
+		_:  # block: a tapered slab, wider at the top
+			var slab := [Vector2(-hw, 0.5), Vector2(-hw, -0.5), Vector2(hw, -0.5), Vector2(hw, 0.5)]
+			loft(visual, ring(slab, 0.72, 0.85), slab, y0 + h * 0.1, y1, a)
+			box(visual, Vector3(w * 0.55, h * 0.4, 0.12), Vector3(0, cy + h * 0.15, -0.5), c2, Vector3(-0.12, 0, 0))  # a chest plate, leaning
+			box(visual, Vector3(w * 0.3, 0.12, 0.14), Vector3(0, cy - h * 0.2, -0.46), cols[2], Vector3.ZERO, true)  # a vent glowing
 			if b.core == "heavy":
 				box(visual, Vector3(w + 0.2, 0.3, 1.1), Vector3(0, cy + h * 0.45, 0), c2)
-	wedge(visual, Vector3(w * 0.9, 0.35, 0.9), Vector3(0, cy - h * 0.5 - 0.1, 0), c2, Vector3(PI, 0, 0))  # the waist
+	# a narrow waist under it (a waist of plates, not a block)
+	var waist := [Vector2(-0.3, 0.3), Vector2(-0.38, 0), Vector2(-0.3, -0.32), Vector2(0.3, -0.32), Vector2(0.38, 0), Vector2(0.3, 0.3)]
+	loft(visual, ring(waist, 1.0, 1.0), ring(waist, 1.25, 1.2), y0 - 0.32, y0 + h * 0.15, frame_c.lightened(0.1))
+	if b.legs == "skate":  # skirt armour: a front plate and side plates, angled out
+		box(visual, Vector3(0.6, 0.55, 0.1), Vector3(0, y0 - 0.28, -0.42), c2, Vector3(0.3, 0, 0))
+		for side in [-1, 1]:
+			box(visual, Vector3(0.1, 0.55, 0.55), Vector3(0.48 * side, y0 - 0.26, 0), c2.darkened(0.08), Vector3(0, 0, 0.3 * side))
+
 	# the thrusters on its back
 	box(visual, Vector3(w * 0.7, h * 0.5, 0.3), Vector3(0, cy + h * 0.1, 0.62), c2)  # the backpack
 	for side in [-1, 1]:

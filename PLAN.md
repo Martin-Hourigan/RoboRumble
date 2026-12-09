@@ -72,3 +72,11 @@ An original game; no names, looks or parts lifted from any existing robot-battle
 - **Mostly angular:** cylinders default to 4 sides (square), wheels and hover glows are hexagons.
 - **JOINT connectors** (small octahedra) at the shoulders, elbows, hips and knees.
 - **FRAME + PLATING:** the core size sets an inner dark frame; a new PLATING slot sets the shell: BARE FRAME (x0.8 armour, the frame showing), BLOCK (x1.0, the old slab), FACETED (x1.15, a keel, angled flanks, a sloped collar; the default).
+
+### v0.7 (Martin, 2026-12-09)
+- **Dynamic chassis:** lofted tapered chests (chevron, tapered slab, bare), a narrow waist, skirt plates, leg armour.
+- **Shadows:** 45 m max distance, 2 splits, blur, 4096 map.
+- **Energy shots:** teardrops that emit light with no shadows; lasers light their length.
+- **Less plastic:** a painted-metal shader with grime and fake AO, a procedural sky, filmic tonemap, glow.
+- **Flat shading** everywhere (no rounding).
+- **Physics interpolation,** plus a smoothed, eased behind camera (no judder).

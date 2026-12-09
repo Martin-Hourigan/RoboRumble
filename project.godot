@@ -6,7 +6,7 @@ config_version=5
 
 config/name="Robo Rumble"
 config/description="Build a mech, watch it fight."
-config/version="0.6"
+config/version="0.7"
 run/main_scene="res://scenes/main.tscn"
 config/icon="res://icon.png"
 
@@ -31,6 +31,7 @@ pointing/emulate_mouse_from_touch=false
 
 3d/physics_engine="Jolt Physics"
 common/physics_ticks_per_second=60
+common/physics_interpolation=true
 
 [rendering]
 
@@ -38,3 +39,7 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_3d=2
+lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/size.mobile=4096
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=2

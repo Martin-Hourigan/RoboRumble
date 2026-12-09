@@ -31,6 +31,7 @@ var turn := 0.0
 var cam: Camera3D
 var ui: Control
 var fast := false
+var cam_look := Vector3.ZERO  # (where the camera's looking, smoothed)
 var cam_mode := "orbit"  # orbit (round the fight), iso (high, flat, isometric), behind (over your mech's shoulder)
 const CAM_MODES := ["orbit", "iso", "behind"]
 var fight_t := 0.0
@@ -54,6 +55,7 @@ func _ready() -> void:
 	_world()
 	cam = Camera3D.new()
 	cam.fov = 50.0
+	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF  # (moved every frame itself)
 	add_child(cam)
 	cam.make_current()
 	var layer := CanvasLayer.new()
@@ -89,11 +91,26 @@ func _ready() -> void:
 func _world() -> void:
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color(0.42, 0.55, 0.72)
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.55, 0.58, 0.68)
-	e.ambient_light_energy = 0.6
+	# a sky (soft, a gradient) - it lights the scene and the metal reflects it
+	var sky := Sky.new()
+	var sm := ProceduralSkyMaterial.new()
+	sm.sky_top_color = Color(0.32, 0.45, 0.68)
+	sm.sky_horizon_color = Color(0.72, 0.76, 0.8)
+	sm.ground_horizon_color = Color(0.55, 0.55, 0.58)
+	sm.ground_bottom_color = Color(0.22, 0.22, 0.26)
+	sm.sun_angle_max = 20.0
+	sky.sky_material = sm
+	e.sky = sky
+	e.background_mode = Environment.BG_SKY
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	e.ambient_light_energy = 0.55
+	e.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.tonemap_exposure = 0.92
+	e.glow_enabled = true  # (the shots, visors, thrusters: a soft glow)
+	e.glow_intensity = 0.6
+	e.glow_bloom = 0.05
+	e.glow_hdr_threshold = 0.9
 	e.fog_enabled = true
 	e.fog_light_color = Color(0.5, 0.6, 0.75)
 	e.fog_density = 0.004
@@ -101,8 +118,18 @@ func _world() -> void:
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation = Vector3(deg_to_rad(-55), deg_to_rad(35), 0)
-	sun.light_energy = 1.1
+	sun.light_energy = 1.35
+	sun.light_color = Color(1.0, 0.94, 0.85)  # (a warm sun; the sky fills the shadows cool)
 	sun.shadow_enabled = true
+	# (sharp, soft-edged shadows: only near the camera, in near and far bands,
+	# a little blur - the whole arena in one shadow map made them jaggy)
+	sun.directional_shadow_max_distance = 45.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_split_1 = 0.25
+	sun.directional_shadow_fade_start = 0.85
+	sun.shadow_blur = 1.5
+	sun.shadow_bias = 0.12
+	sun.shadow_normal_bias = 2.5
 	add_child(sun)
 	var floor_body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
@@ -118,7 +145,7 @@ func _world() -> void:
 	fm.mesh = plane
 	var sh := ShaderMaterial.new()
 	var code := Shader.new()
-	code.code = "shader_type spatial;\nrender_mode diffuse_lambert;\nvarying vec3 wp;\nvoid vertex(){ wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }\nvoid fragment(){\n vec2 g = abs(fract(wp.xz / 3.0) - 0.5);\n float line = step(0.485, max(g.x, g.y));\n float inside = step(max(abs(wp.x), abs(wp.z)), 63.0);\n vec3 base = mix(vec3(0.30, 0.31, 0.36), vec3(0.36, 0.37, 0.42), inside);\n ALBEDO = mix(base, vec3(0.55, 0.85, 0.8), line * inside * 0.3);\n ROUGHNESS = 0.9;\n}"
+	code.code = "shader_type spatial;\nrender_mode diffuse_lambert;\nvarying vec3 wp;\nvoid vertex(){ wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }\nvoid fragment(){\n vec2 g = abs(fract(wp.xz / 3.0) - 0.5);\n float line = step(0.485, max(g.x, g.y));\n float inside = step(max(abs(wp.x), abs(wp.z)), 63.0);\n vec3 base = mix(vec3(0.30, 0.31, 0.36), vec3(0.36, 0.37, 0.42), inside);\n vec2 cell = floor(wp.xz / 3.0);\n float tile = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);\n float grit = fract(sin(dot(floor(wp.xz * 6.0), vec2(39.3, 11.7))) * 9341.7);\n base *= 0.9 + 0.12 * tile + 0.05 * grit;\n ALBEDO = mix(base, vec3(0.55, 0.85, 0.8), line * inside * 0.3);\n METALLIC = 0.08;\n ROUGHNESS = 0.7 + 0.2 * grit;\n}"
 	sh.shader = code
 	fm.material_override = sh
 	add_child(fm)
@@ -173,15 +200,26 @@ func _world() -> void:
 		add_child(pillar)
 
 
-func _mat(c: Color, glow := false) -> StandardMaterial3D:
+const METAL = preload("res://scripts/metal.gdshader")
+
+
+## Concrete and painted steel for the arena (worn); glowing things: flat light.
+func _mat(c: Color, glow := false) -> Material:
 	var key := c.to_html() + ("g" if glow else "")
 	if not _mats.has(key):
-		var m := StandardMaterial3D.new()
-		m.albedo_color = c
-		m.roughness = 0.85
 		if glow:
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_mats[key] = m
+			var g := StandardMaterial3D.new()
+			g.albedo_color = c
+			g.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_mats[key] = g
+		else:
+			var m := ShaderMaterial.new()
+			m.shader = METAL
+			m.set_shader_parameter("base", c)
+			m.set_shader_parameter("metal", 0.08)
+			m.set_shader_parameter("rough", 0.8)
+			m.set_shader_parameter("grime", 1.6)
+			_mats[key] = m
 	return _mats[key]
 
 
@@ -192,6 +230,7 @@ func _garage() -> void:
 	mode = "garage"
 	me = _spawn(build, Vector3(0, 0.05, 0))
 	me.freeze = true
+	me.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF  # (the turntable turns it every frame)
 	Engine.time_scale = 1.0
 
 
@@ -200,6 +239,7 @@ func _spawn(b: Dictionary, at: Vector3):
 	m.setup(b, rng.randi())
 	m.position = at
 	add_child(m)
+	m.reset_physics_interpolation()
 	return m
 
 
@@ -218,6 +258,7 @@ func cycle(slot: String, step: int) -> void:
 		me.queue_free()
 	me = _spawn(build, Vector3(0, 0.05, 0))
 	me.freeze = true
+	me.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	me.rotation.y = turn
 	_save()
 
@@ -317,6 +358,7 @@ func swing_arc(m, g: Dictionary) -> void:
 			st.add_vertex(v)
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = Color(col.lightened(0.3), 0.65)
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -378,22 +420,87 @@ func fire(m, g: Dictionary) -> void:
 	_flash(from, m.cols[2], 0.25 if d.kind != "cannon" else 0.6)
 
 
+## A shot in the air. Energy rounds: glowing teardrops (a faceted head
+## leading, the tail trailing) that light up what they pass and cast no
+## shadow; missiles: solid little rockets.
 func _shell(owner, from: Vector3, vel: Vector3, d: Dictionary, life: float, homing: bool) -> void:
+	var node := Node3D.new()
+	var col: Color = owner.cols[2]
+	if homing:  # a missile: a body and a pointed nose
+		var body := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.2, 0.2, 0.45)
+		body.mesh = bm
+		body.material_override = _mat(Color(0.95, 0.95, 0.9))
+		node.add_child(body)
+		var nose := _glow_piece(Color(0.95, 0.4, 0.2), 0.1, 0.3, true)
+		nose.position = Vector3(0, 0, -0.35)
+		node.add_child(nose)
+	elif d.kind == "wave":  # the halberd's slash: a wide flat crescent of light
+		var wm := MeshInstance3D.new()
+		var bm2 := BoxMesh.new()
+		bm2.size = Vector3(1.6, 0.12, 0.35)
+		wm.mesh = bm2
+		wm.material_override = _mat(col.lightened(0.2), true)
+		wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(wm)
+		_light(node, col, 6.0, 2.0)
+	else:  # a teardrop
+		var r := 0.13
+		var tail := 0.7
+		if d.kind == "cannon":
+			r = 0.3
+			tail = 1.4
+		elif d.get("burst", 0) > 0:
+			r = 0.07
+			tail = 0.45
+		var head := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = r
+		sm.height = r * 2.0
+		sm.radial_segments = 6
+		sm.rings = 3
+		head.mesh = sm
+		head.material_override = _mat(col.lightened(0.45), true)
+		head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(head)
+		var t := _glow_piece(col, r * 0.95, tail, false)
+		t.position = Vector3(0, 0, tail * 0.5)
+		node.add_child(t)
+		if d.get("burst", 0) == 0:  # (the machine gun's many rounds: no light each - too many)
+			_light(node, col, 4.5 if d.kind != "cannon" else 7.0, 1.6)
+	node.position = from
+	add_child(node)
+	node.reset_physics_interpolation()
+	shots.append({"node": node, "pos": from, "vel": vel, "def": d, "owner": owner, "life": life, "homing": homing})
+
+
+## A glowing tapered piece along z (the tail of a teardrop, a missile's nose):
+## widest at the front, to a point at the back (or the other way).
+func _glow_piece(col: Color, r: float, length: float, point_forward: bool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	var big: bool = d.kind == "cannon"
-	bm.size = Vector3(0.18, 0.18, 0.6) if not homing else Vector3(0.2, 0.2, 0.5)
-	if big:
-		bm.size = Vector3(0.35, 0.35, 0.7)
-	if d.get("burst", 0) > 0:
-		bm.size = Vector3(0.1, 0.1, 0.5)
-	if d.kind == "wave":
-		bm.size = Vector3(1.6, 0.15, 0.4)
-	mi.mesh = bm
-	mi.material_override = _mat(owner.cols[2] if not homing else Color(0.95, 0.95, 0.9), true)
-	mi.position = from
-	add_child(mi)
-	shots.append({"node": mi, "pos": from, "vel": vel, "def": d, "owner": owner, "life": life, "homing": homing})
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0
+	cm.bottom_radius = r
+	cm.height = length
+	cm.radial_segments = 6
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = _mat(col, true)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.rotation.x = -PI * 0.5 if point_forward else PI * 0.5  # (its point: along -z forward, or +z behind)
+	return mi
+
+
+## A light in something glowing (it lights what's near; no shadow of its own).
+func _light(node: Node3D, col: Color, reach: float, energy: float) -> OmniLight3D:
+	var l := OmniLight3D.new()
+	l.light_color = col
+	l.omni_range = reach
+	l.light_energy = energy
+	l.shadow_enabled = false
+	node.add_child(l)
+	return l
 
 
 func _ray(a: Vector3, b: Vector3, owner) -> Dictionary:
@@ -490,6 +597,7 @@ func _blow_apart(m) -> void:
 		body.mass = 2.0
 		add_child(body)
 		body.global_transform = Transform3D(gt.basis.orthonormalized(), gt.origin)
+		body.reset_physics_interpolation()
 		mi.get_parent().remove_child(mi)
 		mi.transform = Transform3D(Basis.IDENTITY.scaled(gt.basis.get_scale()), Vector3.ZERO)
 		body.add_child(mi)
@@ -515,9 +623,14 @@ func _flash(at: Vector3, col: Color, size: float) -> void:
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = at
 	mi.scale = Vector3.ONE * size
+	mi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(mi)
+	if size >= 1.0:  # a blast lights everything round it
+		var l := _light(mi, col, 3.0 + size * 2.0, 3.0)
+		l.omni_attenuation = 1.5
 	bits.append([mi, Vector3.ZERO, 0.18, size])
 
 
@@ -528,6 +641,8 @@ func _sparks(at: Vector3, col: Color, n: int) -> void:
 		bm.size = Vector3(0.12, 0.12, 0.12)
 		mi.mesh = bm
 		mi.material_override = _mat(col.lightened(rng.randf_range(0.0, 0.4)), true)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 		mi.position = at
 		add_child(mi)
 		bits.append([mi, Vector3(rng.randf_range(-1, 1), rng.randf_range(0.2, 1.4), rng.randf_range(-1, 1)) * rng.randf_range(3.0, 9.0), rng.randf_range(0.3, 0.7), 0.0])
@@ -540,9 +655,13 @@ func _beam(a: Vector3, b: Vector3, col: Color) -> void:
 	bm.size = Vector3(0.14, 0.14, len)
 	mi.mesh = bm
 	mi.material_override = _mat(col.lightened(0.3), true)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF  # (light, not a thing: no shadow)
 	add_child(mi)
 	mi.global_position = (a + b) * 0.5
 	mi.look_at(b, Vector3.UP)
+	for k in 3:  # it lights up all along it
+		var l := _light(mi, col, minf(8.0, len * 0.5), 2.5)
+		l.position = Vector3(0, 0, (k - 1) * len * 0.33)
 	beams.append([mi, 0.15])
 
 
@@ -584,8 +703,8 @@ func _camera(dt: float) -> void:
 		cam.position = Vector3(-2.6, 3.4, -8.5).rotated(Vector3.UP, 0.25)
 		cam.look_at(Vector3(-2.2, 2.2, 0), Vector3.UP)
 		return
-	var a: Vector3 = me.global_position if is_instance_valid(me) else Vector3.ZERO
-	var b: Vector3 = foe.global_position if is_instance_valid(foe) else Vector3.ZERO
+	var a: Vector3 = me.get_global_transform_interpolated().origin if is_instance_valid(me) else Vector3.ZERO
+	var b: Vector3 = foe.get_global_transform_interpolated().origin if is_instance_valid(foe) else Vector3.ZERO
 	var mid := (a + b) * 0.5
 	var sep := a.distance_to(b)
 	if cam_mode == "iso":  # high and flat: the whole fight, no perspective
@@ -613,8 +732,13 @@ func _camera(dt: float) -> void:
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
 	if not hit.is_empty():
 		want = hit.position + (look - want).normalized() * 0.8
-	cam.position = cam.position.lerp(want, minf(1.0, dt * 3.0))
-	cam.look_at(look, Vector3.UP)
+		if cam_mode == "behind" and want.distance_to(a) < 5.0:  # (pulled in right onto your mech: go up over it instead)
+			var d2 := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
+			want = a + Vector3(0, 8.0, 0) - d2 * 3.5
+	var follow := 6.0 if cam_mode == "behind" else 3.0  # (behind: tracks quickly, eased)
+	cam.position = cam.position.lerp(want, minf(1.0, dt * follow))
+	cam_look = cam_look.lerp(look, minf(1.0, dt * 8.0))
+	cam.look_at(cam_look, Vector3.UP)
 
 
 # ── Taps ─────────────────────────────────────────────────────────────────────
