@@ -20,11 +20,11 @@ const CORES := {
 ## to be (x its guns' liking); strafe: how often it switches; dash: how often
 ## it dodges; fly: how keen to take to the air; cautious: backs off when hurt.
 const CHIPS := {
-	"skirmish": {"name": "SKIRMISH CHIP", "about": "HIT AND RUN: IN TO FIRE, BACK OUT", "range": 1.0, "strafe": 1.0, "dash": 1.4, "fly": 0.0, "swing": true},
-	"brawler": {"name": "BRAWLER CHIP", "about": "WANTS IT CLOSE. CHARGES IN", "range": 0.45, "strafe": 1.3, "dash": 1.5, "fly": -0.5},
-	"marksman": {"name": "MARKSMAN CHIP", "about": "HANGS BACK AT LONG RANGE. PATIENT", "range": 1.35, "strafe": 0.55, "dash": 0.8, "fly": 0.0},
-	"bulwark": {"name": "BULWARK CHIP", "about": "CAUTIOUS. BACKS OFF WHEN HURT", "range": 1.05, "strafe": 0.8, "dash": 0.9, "fly": -0.3, "cautious": true},
-	"ace": {"name": "SKY ACE CHIP", "about": "LOVES THE AIR. FLIES WHENEVER IT CAN", "range": 0.9, "strafe": 1.1, "dash": 1.2, "fly": 1.0},
+	"skirmish": {"name": "SKIRMISH CHIP", "about": "HIT AND RUN: IN TO FIRE, BACK OUT", "range": 1.0, "strafe": 1.0, "dash": 1.4, "fly": 0.0, "swing": true, "cover": 0.6},
+	"brawler": {"name": "BRAWLER CHIP", "about": "WANTS IT CLOSE. CHARGES IN", "range": 0.45, "strafe": 1.3, "dash": 1.5, "fly": -0.5, "cover": 0.0},
+	"marksman": {"name": "MARKSMAN CHIP", "about": "HANGS BACK AT LONG RANGE. PATIENT", "range": 1.35, "strafe": 0.55, "dash": 0.8, "fly": 0.0, "cover": 1.0},
+	"bulwark": {"name": "BULWARK CHIP", "about": "CAUTIOUS. BACKS OFF WHEN HURT", "range": 1.05, "strafe": 0.8, "dash": 0.9, "fly": -0.3, "cautious": true, "cover": 0.8},
+	"ace": {"name": "SKY ACE CHIP", "about": "LOVES THE AIR. FLIES WHENEVER IT CAN", "range": 0.9, "strafe": 1.1, "dash": 1.2, "fly": 1.0, "cover": 0.3},
 }
 ## The plating over the core's frame: how much it covers (its armour).
 const PLATING := {

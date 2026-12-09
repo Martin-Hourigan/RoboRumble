@@ -29,6 +29,7 @@ var beams: Array = []  # [node, life]
 var arcs: Array = []  # [node, material, life] - where a blade went
 var debris: Array = []
 var turn := 0.0
+var covers: Array = []  # the pillars and towers: [where, half its width]
 var tab := 0  # (the garage: which part we're looking at)
 var cam: Camera3D
 var ui: Control
@@ -187,6 +188,7 @@ func _world() -> void:
 		pcs.shape = ps
 		pillar.add_child(pcs)
 		pillar.position = p + Vector3(0, ps.size.y * 0.5, 0)
+		covers.append([Vector3(p.x, 0, p.z), ps.size.x * 0.5])
 		var pm := MeshInstance3D.new()
 		var pb := BoxMesh.new()
 		pb.size = ps.size
@@ -376,6 +378,26 @@ func incoming(m, heavy := false) -> bool:
 		if closing > 0.0 and closing < s.vel.length() * 1.5 and (to - s.vel.normalized() * closing).length() < 2.5:
 			return true
 	return false
+
+
+## Somewhere to hide from m's enemy: the far side of the nearest pillar
+## (Vector3.INF: nothing near enough).
+func cover_point(m) -> Vector3:
+	var t = m.target
+	if t == null or not is_instance_valid(t):
+		return Vector3.INF
+	var best := Vector3.INF
+	var bd := 26.0
+	var from: Vector3 = Vector3(m.global_position.x, 0, m.global_position.z)
+	var them: Vector3 = Vector3(t.global_position.x, 0, t.global_position.z)
+	for c in covers:
+		var away: Vector3 = (c[0] - them).normalized()
+		var spot: Vector3 = c[0] + away * (c[1] + 1.8)
+		var d := from.distance_to(spot)
+		if d < bd and absf(spot.x) < HALF - 3.0 and absf(spot.z) < HALF - 3.0 and them.distance_to(spot) > 6.0:
+			bd = d
+			best = spot
+	return best
 
 
 ## Is there something in the way between m and its enemy?

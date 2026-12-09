@@ -85,3 +85,10 @@ An original game; no names, looks or parts lifted from any existing robot-battle
 - **ISO** closer (size = sep*0.75+5, min 8), still zooming out as they spread apart.
 - **PILOT CHIP** (personality): SKIRMISH (in to fire, back out, ~7 s cycle; the default), BRAWLER (range x0.45, charges, dashes a lot, stays grounded), MARKSMAN (x1.35, slow strafing), BULWARK (backs off when hurt), SKY ACE (flies whenever energy > 45%).
 - **HANGAR GARAGE** (at GARAGE_AT 400,0,0): hazard-striped bay, panelled walls, gantry and catwalk, a work spotlight. Part tabs on the left, option cards along the bottom, stats on the right. The camera moves to the selected part.
+
+### v0.9 (Martin, 2026-12-10)
+- **Cover AI:**
+  - Holds fire when the line is blocked (missiles exempt).
+  - Ducks behind the far side of the nearest pillar when reloading, low on energy, badly hurt, or under fire after taking damage.
+  - Slides out sideways to get a clear shot.
+  - Chip cover use: brawler 0, ace 0.3, skirmish 0.6, bulwark 0.8, marksman 1.

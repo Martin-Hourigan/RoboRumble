@@ -19,6 +19,9 @@ var leg_pivots: Array = []  # (skating legs: they stride)
 var glows: Array = []  # (thrusters, flames: they flicker)
 var flames: Array = []
 var strafe := 1.0
+var hiding := false  # (behind cover)
+var hide_at := Vector3.INF
+var cover_t := 0.0
 var strafe_t := 0.0
 var dash_t := 2.0
 var phase := 0.0
@@ -626,6 +629,27 @@ func think(dt: float) -> void:
 	var want: Vector3 = side * strafe * legs.speed * 0.8
 	var gap := dist - liked_range()
 	want += fwd * clampf(gap * 0.6, -1.0, 1.0) * legs.speed
+	# cover: reloading, low, hurt or under fire - get a pillar between them and
+	# wait; ready again - slide out (sideways) for a clear shot
+	cover_t -= dt
+	if cover_t <= 0.0:
+		cover_t = 0.5
+		var reloading := true
+		for g in guns:
+			if g.def.kind != "melee" and g.cd < 1.3:
+				reloading = false
+		var hurt: bool = hp < max_hp * 0.4
+		var pressed: bool = arena != null and hp < max_hp * 0.7 and arena.incoming(self)  # (under fire, and it has hurt)
+		hiding = (not flying and rng.randf() < chip.get("cover", 0.5)
+			and (reloading or energy < max_energy * 0.3 or hurt or pressed))
+		hide_at = arena.cover_point(self) if hiding and arena != null else Vector3.INF
+		if hide_at == Vector3.INF:
+			hiding = false
+	if hiding:
+		var to_spot := Vector3(hide_at.x - global_position.x, 0, hide_at.z - global_position.z)
+		want = to_spot.normalized() * legs.speed * minf(1.0, to_spot.length() / 2.0)
+	elif arena != null and arena.blocked(self) and not flying:  # (they're behind something: slide out to see them)
+		want = side * strafe * legs.speed + fwd * legs.speed * 0.2
 	var p := global_position
 	var edge: float = (arena.HALF if arena != null else 21.0) - 4.0
 	if absf(p.x) > edge or absf(p.z) > edge:  # (back from the walls)
@@ -700,6 +724,8 @@ func think(dt: float) -> void:
 				arena.melee(self, g)
 			continue
 		if g.cd <= 0.0 and dist < g.def.range * 1.15:
+			if g.def.kind != "missile" and arena.blocked(self):  # (something in the way: hold fire - missiles go over)
+				continue
 			if g.def.kind == "beam":  # (a laser draws on the energy)
 				if energy < Data.COST.laser:
 					continue
