@@ -97,3 +97,10 @@ An original game; no names, looks or parts lifted from any existing robot-battle
 - **ISO** is the default (saves migrated once). The iso camera is at 45 m with the haze off in iso.
 - **Missiles** launch steeply, climb, then turn over and dive.
 - **Lasers** charge for 0.65 s (a growing ball of light at the muzzle) before firing.
+
+### v0.11 (Martin, 2026-12-11)
+- **PORTRAIT mode** and **SETTINGS** (garage, top) with orientation: AUTO (sensor) / PORTRAIT / LANDSCAPE, saved. On PC, picking portrait or landscape resizes the window.
+- The stretch aspect is "expand": the screen is at least 960x540, and wide phones get the extra width, portrait extra height.
+- Layout functions use vs() and portrait():
+  - Garage portrait: the mech up top, tabs in a 3-column grid, cards below, full-width FIGHT.
+  - Fight HUD bars stacked in portrait. The camera keeps width in portrait.

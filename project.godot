@@ -6,7 +6,7 @@ config_version=5
 
 config/name="Robo Rumble"
 config/description="Build a mech, watch it fight."
-config/version="0.10"
+config/version="0.11"
 run/main_scene="res://scenes/main.tscn"
 config/icon="res://icon.png"
 
@@ -19,8 +19,8 @@ ScreenshotRecorder="*res://scripts/screenshot_recorder.gd"
 window/size/viewport_width=960
 window/size/viewport_height=540
 window/stretch/mode="canvas_items"
-window/stretch/aspect="keep"
-window/handheld/orientation=4
+window/stretch/aspect="expand"
+window/handheld/orientation=6
 
 [input_devices]
 

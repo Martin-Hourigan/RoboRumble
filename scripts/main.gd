@@ -35,6 +35,8 @@ var tab := 0  # (the garage: which part we're looking at)
 var cam: Camera3D
 var ui: Control
 var fast := false
+var orient := "auto"  # auto (as it's held), portrait, landscape - the settings
+var settings_open := false
 var cam_look := Vector3.ZERO  # (where the camera's looking, smoothed)
 var cam_mode := "iso"  # orbit (round the fight), iso (high, flat, isometric), behind (over your mech's shoulder)
 const CAM_MODES := ["orbit", "iso", "behind"]
@@ -69,6 +71,7 @@ func _ready() -> void:
 	ui.paint = _draw_ui
 	layer.add_child(ui)
 	_load()
+	_apply_orientation()
 	_garage()
 	if FileAccess.file_exists(Update.APK):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(Update.APK))
@@ -807,6 +810,7 @@ func _camera(dt: float) -> void:
 	if mode == "faces":
 		return
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL if cam_mode == "iso" and mode != "garage" else Camera3D.PROJECTION_PERSPECTIVE
+	cam.keep_aspect = Camera3D.KEEP_WIDTH if portrait() else Camera3D.KEEP_HEIGHT
 	if env_res != null:
 		env_res.fog_enabled = not (cam_mode == "iso" and mode != "garage")  # (seen from far off, the haze washed it all out)
 	if mode == "garage":
@@ -817,6 +821,8 @@ func _camera(dt: float) -> void:
 		var focus: Array = {"legs": [2.3, 8.2], "core": [2.8, 7.0], "plating": [2.8, 7.0], "head": [3.8, 4.6], "eyes": [3.8, 3.8],
 			"arms": [2.9, 7.0], "right": [2.6, 6.6], "left": [2.6, 6.6], "shoulder": [3.4, 6.8]}.get(slot, [2.5, 9.5])
 		var look: Vector3 = GARAGE_AT + Vector3(-0.6, focus[0] - 0.6, 0)  # (the mech up and right, clear of the cards)
+		if portrait():  # (the mech in the top half, over the tabs)
+			look = GARAGE_AT + Vector3(0, focus[0] - 3.2, 0)
 		var want: Vector3 = look + Vector3(0.35, 0.18, -1.0).normalized() * float(focus[1])
 		cam.position = cam.position.lerp(want, minf(1.0, dt * 4.0))
 		cam_look = cam_look.lerp(look, minf(1.0, dt * 4.0))
@@ -869,6 +875,18 @@ func _input(e: InputEvent) -> void:
 	var p: Vector2 = e.position
 	match mode:
 		"garage":
+			if settings_open:
+				for i in ORIENTS.size():
+					if orient_rect(i).has_point(p):
+						orient = ORIENTS[i]
+						_apply_orientation()
+						_save()
+				if settings_back_rect().has_point(p):
+					settings_open = false
+				return
+			if settings_rect().has_point(p):
+				settings_open = true
+				return
 			for i in Data.SLOTS.size():
 				if tab_rect(i).has_point(p):
 					tab = i
@@ -902,33 +920,89 @@ func _cycle_cam() -> void:
 
 
 func cam_rect() -> Rect2:
-	return Rect2(646, 14, 146, 30) if mode == "garage" else Rect2(720, 480, 140, 44)
+	return Rect2(vs().x - 312, 14, 146, 30) if mode == "garage" else Rect2(vs().x - 240, vs().y - 60, 140, 44)
 
 
-## The garage: the parts down the left; the choices for the one picked, as
-## cards along the bottom.
+## The screen's size (it stretches: wider phones get more width, portrait
+## more height - at least 960 x 540 always).
+func vs() -> Vector2:
+	return get_viewport().get_visible_rect().size
+
+
+func portrait() -> bool:
+	return vs().y > vs().x * 1.1
+
+
+## The garage: landscape - the parts down the left, the choices for the one
+## picked as cards along the bottom; portrait - the mech up top, the parts in
+## a grid under it, the cards under those, FIGHT along the bottom.
 func tab_rect(i: int) -> Rect2:
+	if portrait():
+		return Rect2(16 + (i % 3) * 312, tabs_top() + (i / 3) * 82, 300, 74)
 	return Rect2(14, 62 + i * 40.0, 170, 36)
 
 
+func tabs_top() -> float:
+	return vs().y * 0.45
+
+
 func card_rect(i: int, n: int) -> Rect2:
-	var w := 118.0
 	var row := i / 4
 	var col := i % 4
-	var y := 418.0 if n <= 4 else 362.0 + row * 56.0
-	return Rect2(198 + col * (w + 6), y, w, 50)
+	if portrait():
+		return Rect2(16 + col * 235, cards_top() + row * 90, 225, 80)
+	var y := vs().y - 122.0 if n <= 4 else vs().y - 178.0 + row * 56.0
+	return Rect2(198 + col * 124, y, 118, 50)
+
+
+func cards_top() -> float:
+	return tabs_top() + 4 * 82 + 60
 
 
 func fight_rect() -> Rect2:
-	return Rect2(704, 470, 242, 56)
+	if portrait():
+		return Rect2(16, vs().y - 96, vs().x - 32, 76)
+	return Rect2(vs().x - 256, vs().y - 70, 242, 56)
+
+
+func stats_rect() -> Rect2:
+	return Rect2(vs().x - 256, 54 if not portrait() else 60, 242, 200)
 
 
 func update_rect() -> Rect2:
-	return Rect2(800, 14, 146, 30)
+	return Rect2(vs().x - 160, 14, 146, 30)
+
+
+func settings_rect() -> Rect2:
+	return Rect2(vs().x - 464, 14, 146, 30)
 
 
 func fast_rect() -> Rect2:
-	return Rect2(870, 480, 74, 44)
+	return Rect2(vs().x - 90, vs().y - 60, 74, 44)
+
+
+## The settings panel (over the garage): orientation.
+func orient_rect(i: int) -> Rect2:
+	return Rect2(vs().x * 0.5 - 300 + i * 205, vs().y * 0.5 - 20, 190, 56)
+
+
+func settings_back_rect() -> Rect2:
+	return Rect2(vs().x * 0.5 - 90, vs().y * 0.5 + 60, 180, 48)
+
+
+const ORIENTS := ["auto", "portrait", "landscape"]
+
+
+## Hold the screen the way the setting says (on a phone; on a computer, the
+## window's turned to match, to see it).
+func _apply_orientation() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if OS.has_feature("mobile"):
+		DisplayServer.screen_set_orientation({"auto": DisplayServer.SCREEN_SENSOR, "portrait": DisplayServer.SCREEN_SENSOR_PORTRAIT,
+			"landscape": DisplayServer.SCREEN_SENSOR_LANDSCAPE}[orient])
+	elif orient != "auto":
+		DisplayServer.window_set_size(Vector2i(540, 960) if orient == "portrait" else Vector2i(960, 540))
 
 
 # ── The screen ───────────────────────────────────────────────────────────────
@@ -980,40 +1054,60 @@ func _draw_garage(ci: CanvasItem) -> void:
 		var r := tab_rect(i)
 		var on := i == tab
 		panel(ci, r, Color(0.72, 0.42, 0.08, 0.95) if on else Color(0.1, 0.11, 0.16, 0.85), Color(1.0, 0.85, 0.4) if on else Color(0.4, 0.45, 0.55))
-		txt(ci, r.position + Vector2(10, 3), names[Data.SLOTS[i]], Color(1.0, 0.9, 0.6) if on else Color(0.65, 0.7, 0.8), 12)
-		txt(ci, r.position + Vector2(10, 17), Data.part_name(Data.SLOTS[i], build[Data.SLOTS[i]]).replace(" (2 HANDS)", ""), Color(1, 1, 1), 14)
+		var big := portrait()
+		txt(ci, r.position + Vector2(12, 6 if big else 3), names[Data.SLOTS[i]], Color(1.0, 0.9, 0.6) if on else Color(0.65, 0.7, 0.8), 17 if big else 12)
+		txt(ci, r.position + Vector2(12, 32 if big else 17), Data.part_name(Data.SLOTS[i], build[Data.SLOTS[i]]).replace(" (2 HANDS)", ""), Color(1, 1, 1), 22 if big else 14)
 	# the choices for the one picked, as cards
 	var slot: String = Data.SLOTS[tab]
 	var opts := Data.options(slot)
 	var top := card_rect(0, opts.size()).position.y
-	panel(ci, Rect2(192, top - 34, 500, 540 - top + 28), Color(0.07, 0.08, 0.12, 0.85), Color(0.9, 0.65, 0.2))
-	txt(ci, Vector2(204, top - 30), names[slot] + "  -  " + _about(slot, build[slot]), Color(1.0, 0.85, 0.4), 15)
+	var area := Rect2(192, top - 34, 500, vs().y - top + 28)
+	if portrait():
+		area = Rect2(8, top - 44, vs().x - 16, ceili(opts.size() / 4.0) * 90 + 52)
+	panel(ci, area, Color(0.07, 0.08, 0.12, 0.85), Color(0.9, 0.65, 0.2))
+	txt(ci, Vector2(area.position.x + 12, top - (40 if portrait() else 30)), names[slot] + "  -  " + _about(slot, build[slot]), Color(1.0, 0.85, 0.4), 20 if portrait() else 15)
 	for i in opts.size():
 		var r := card_rect(i, opts.size())
 		var on: bool = str(opts[i]) == str(build[slot])
 		panel(ci, r, Color(0.25, 0.5, 0.5, 0.95) if on else Color(0.15, 0.17, 0.24, 0.95), Color(0.6, 1.0, 0.9) if on else Color(0.4, 0.45, 0.55))
 		var nm := Data.part_name(slot, opts[i]).replace(" (2 HANDS)", "").replace(" PLATING", "").replace(" CHIP", "").replace(" HEAD", "").replace(" ARMS", "").replace(" LEGS", "")
-		mid(ci, r.get_center().x, r.position.y + 7, nm, Color(1, 1, 1), 14)
+		mid(ci, r.get_center().x, r.position.y + (12 if portrait() else 7), nm, Color(1, 1, 1), 21 if portrait() else 14)
 		if slot == "scheme":
 			var sch: Array = Data.SCHEMES[int(opts[i])]
+			var sw := 40.0 if portrait() else 22.0
 			for k in 3:
-				ci.draw_rect(Rect2(r.position.x + 22 + k * 26, r.position.y + 27, 22, 14), Color(sch[k]))
+				ci.draw_rect(Rect2(r.get_center().x - sw * 1.6 + k * sw * 1.1, r.position.y + r.size.y * 0.55, sw, r.size.y * 0.3), Color(sch[k]))
 	# the numbers, on the right
-	panel(ci, Rect2(704, 54, 242, 200), Color(0.07, 0.08, 0.12, 0.85), Color(0.4, 0.8, 0.75))
+	var sr := stats_rect()
+	panel(ci, sr, Color(0.07, 0.08, 0.12, 0.85), Color(0.4, 0.8, 0.75))
 	var st := Data.stats(build)
 	var bars := [["ARMOUR", st.armour / 900.0], ["SPEED", st.speed / 13.0], ["FIREPOWER", st.firepower / 260.0], ["AIM", st.aim / 1.15]]
 	for k in bars.size():
-		var y := 64.0 + k * 44.0
-		txt(ci, Vector2(716, y), bars[k][0], Color(0.8, 0.85, 0.95), 13)
-		ci.draw_rect(Rect2(716, y + 18, 218, 12), Color(0.1, 0.1, 0.15, 0.9))
-		ci.draw_rect(Rect2(716, y + 18, 218 * clampf(bars[k][1], 0.04, 1.0), 12), Color(0.45, 0.9, 0.8))
+		var y := sr.position.y + 10.0 + k * 44.0
+		txt(ci, Vector2(sr.position.x + 12, y), bars[k][0], Color(0.8, 0.85, 0.95), 13)
+		ci.draw_rect(Rect2(sr.position.x + 12, y + 18, 218, 12), Color(0.1, 0.1, 0.15, 0.9))
+		ci.draw_rect(Rect2(sr.position.x + 12, y + 18, 218 * clampf(bars[k][1], 0.04, 1.0), 12), Color(0.45, 0.9, 0.8))
 	panel(ci, fight_rect(), Color(0.85, 0.3, 0.2), Color(1.0, 0.8, 0.5))
 	mid(ci, fight_rect().get_center().x, fight_rect().position.y + 12, "FIGHT!", Color(1, 1, 1), 28)
 	panel(ci, cam_rect(), Color(0.25, 0.25, 0.4, 0.85), Color(0.55, 0.55, 0.8))
 	mid(ci, cam_rect().get_center().x, cam_rect().position.y + 7, "CAMERA: " + cam_mode.to_upper(), Color(1, 1, 1), 13)
 	panel(ci, update_rect(), Color(0.2, 0.3, 0.5, 0.85), Color(0.5, 0.65, 0.85))
 	mid(ci, update_rect().get_center().x, update_rect().position.y + 7, update_label(), Color(1, 1, 1), 13)
-	txt(ci, Vector2(944, 452), "V" + Update.current(), Color(0.85, 0.85, 0.9), 12, true)
+	txt(ci, Vector2(vs().x - 16, fight_rect().position.y - 18), "V" + Update.current(), Color(0.85, 0.85, 0.9), 12, true)
+	panel(ci, settings_rect(), Color(0.25, 0.25, 0.3, 0.85), Color(0.6, 0.6, 0.7))
+	mid(ci, settings_rect().get_center().x, settings_rect().position.y + 7, "SETTINGS", Color(1, 1, 1), 13)
+	if settings_open:  # the settings: which way the screen goes
+		ci.draw_rect(Rect2(Vector2.ZERO, vs()), Color(0, 0, 0, 0.6))
+		panel(ci, Rect2(vs().x * 0.5 - 320, vs().y * 0.5 - 110, 640, 240), Color(0.08, 0.09, 0.14, 0.97), Color(0.9, 0.65, 0.2))
+		mid(ci, vs().x * 0.5, vs().y * 0.5 - 96, "SETTINGS", Color(1.0, 0.85, 0.4), 26)
+		mid(ci, vs().x * 0.5, vs().y * 0.5 - 52, "SCREEN ORIENTATION", Color(0.85, 0.88, 0.95), 16)
+		for i in ORIENTS.size():
+			var r := orient_rect(i)
+			var on: bool = orient == ORIENTS[i]
+			panel(ci, r, Color(0.25, 0.5, 0.5, 0.95) if on else Color(0.15, 0.17, 0.24, 0.95), Color(0.6, 1.0, 0.9) if on else Color(0.4, 0.45, 0.55))
+			mid(ci, r.get_center().x, r.position.y + 16, ORIENTS[i].to_upper(), Color(1, 1, 1), 20)
+		panel(ci, settings_back_rect(), Color(0.3, 0.3, 0.4), Color(0.6, 0.6, 0.75))
+		mid(ci, settings_back_rect().get_center().x, settings_back_rect().position.y + 12, "BACK", Color(1, 1, 1), 20)
 
 
 ## A line about the part fitted.
@@ -1042,13 +1136,19 @@ func _draw_fight(ci: CanvasItem) -> void:
 		var m = me if k == 0 else foe
 		if m == null or not is_instance_valid(m):
 			continue
-		var x := 20.0 if k == 0 else 540.0
+		var x := 20.0 if k == 0 else vs().x * 0.5 + 60.0
+		var y0 := 12.0
+		var bw := vs().x * 0.5 - 80.0
+		if portrait():  # (stacked, full width)
+			x = 20.0
+			y0 = 12.0 + k * 74.0
+			bw = vs().x - 40.0
 		var nm: String = ("YOU: " if k == 0 else "RIVAL: ") + m.build_data.name
-		txt(ci, Vector2(x, 12), nm, m.cols[2].lightened(0.2), 20)
-		ci.draw_rect(Rect2(x, 40, 400, 16), Color(0.1, 0.1, 0.15, 0.85))
-		ci.draw_rect(Rect2(x, 40, 400 * clampf(m.hp / m.max_hp, 0.0, 1.0), 16), Color(0.4, 0.9, 0.5) if k == 0 else Color(0.95, 0.45, 0.35))
-		ci.draw_rect(Rect2(x, 60, 400, 8), Color(0.1, 0.1, 0.15, 0.85))  # energy (the fuel cells)
-		ci.draw_rect(Rect2(x, 60, 400 * clampf(m.energy / m.max_energy, 0.0, 1.0), 8), Color(0.4, 0.7, 1.0))
+		txt(ci, Vector2(x, y0), nm, m.cols[2].lightened(0.2), 20)
+		ci.draw_rect(Rect2(x, y0 + 28, bw, 16), Color(0.1, 0.1, 0.15, 0.85))
+		ci.draw_rect(Rect2(x, y0 + 28, bw * clampf(m.hp / m.max_hp, 0.0, 1.0), 16), Color(0.4, 0.9, 0.5) if k == 0 else Color(0.95, 0.45, 0.35))
+		ci.draw_rect(Rect2(x, y0 + 48, bw, 8), Color(0.1, 0.1, 0.15, 0.85))  # energy (the fuel cells)
+		ci.draw_rect(Rect2(x, y0 + 48, bw * clampf(m.energy / m.max_energy, 0.0, 1.0), 8), Color(0.4, 0.7, 1.0))
 	if mode == "fight":
 		panel(ci, fast_rect(), Color(0.2, 0.25, 0.35, 0.9), Color(0.5, 0.6, 0.75))
 		mid(ci, fast_rect().get_center().x, fast_rect().position.y + 11, "x2" if fast else ">>", Color(1, 1, 1), 22)
@@ -1056,9 +1156,9 @@ func _draw_fight(ci: CanvasItem) -> void:
 		mid(ci, cam_rect().get_center().x, cam_rect().position.y + 12, cam_mode.to_upper(), Color(1, 1, 1), 18)
 	if mode == "result":
 		var win := result == "win"
-		mid(ci, 480, 200, "VICTORY!" if win else "DESTROYED", Color(0.5, 1.0, 0.6) if win else Color(1.0, 0.45, 0.4), 60)
+		mid(ci, vs().x * 0.5, vs().y * 0.5 - 70, "VICTORY!" if win else "DESTROYED", Color(0.5, 1.0, 0.6) if win else Color(1.0, 0.45, 0.4), 60)
 		if end_wait <= 0.0:
-			mid(ci, 480, 280, "TAP TO RETURN TO THE GARAGE", Color(0.9, 0.9, 0.95), 20)
+			mid(ci, vs().x * 0.5, vs().y * 0.5 + 10, "TAP TO RETURN TO THE GARAGE", Color(0.9, 0.9, 0.95), 20)
 
 
 # ── Saving ───────────────────────────────────────────────────────────────────
@@ -1068,7 +1168,7 @@ func _save() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses, "camera": cam_mode, "cam_v": 2}))
+		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses, "camera": cam_mode, "cam_v": 2, "orient": orient}))
 
 
 func _load() -> void:
@@ -1091,6 +1191,9 @@ func _load() -> void:
 	build.scheme = int(build.scheme)
 	wins = int(d.get("wins", 0))
 	cam_mode = str(d.get("camera", "iso"))
+	orient = str(d.get("orient", "auto"))
+	if not orient in ORIENTS:
+		orient = "auto"
 	if int(d.get("cam_v", 1)) < 2:  # (iso became the default: everyone switched to it once)
 		cam_mode = "iso"
 	if not cam_mode in CAM_MODES:
