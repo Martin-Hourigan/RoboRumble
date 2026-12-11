@@ -2,7 +2,7 @@ extends "res://tests/suite.gd"
 ## ROBO RUMBLE checks: godot --headless --path . --script res://tests/robo.gd [-- parts,fight]
 
 const Data = preload("res://scripts/data.gd")
-const SECTIONS := ["parts", "fight"]
+const SECTIONS := ["parts", "fight", "pixel"]
 var g
 
 
@@ -56,3 +56,33 @@ func _fight() -> void:
 	Engine.physics_ticks_per_second = 60
 	check(g.mode == "result" and g.result in ["win", "lose"], "a fight ends with one blown apart (%.0f s)" % t, g.result)
 	check(not g.debris.is_empty(), "  in pieces", str(g.debris.size()))
+
+
+## The pixel view: every part paints, all four ways; a fight in it runs.
+func _pixel() -> void:
+	var PM = load("res://scripts/pixel_mech.gd")
+	var ok := true
+	for slot in Data.SLOTS:
+		for id in Data.options(slot):
+			var b := Data.default_build()
+			b[slot] = id
+			if id is String and id == "halberd":
+				b.left = "halberd"
+			var s: Dictionary = PM.make(b)
+			for k in ["se", "sw", "ne", "nw", "se_w"]:
+				ok = ok and s.has(k) and s[k].size() == 3 and s[k][0].get_width() == PM.SW
+	check(ok, "every part paints in pixels, all four ways")
+	g._garage()
+	g.cam_mode = "pixel"
+	g._fight()
+	Engine.time_scale = 4.0
+	var t := 0.0
+	while t < 2.0:
+		await process_frame
+		t += get_root().get_process_delta_time() if false else 1.0 / 60.0
+	Engine.time_scale = 1.0
+	check(g.pix != null and g.pix.sprites.size() == 2, "a fight in the pixel view: both mechs drawn", str(g.pix.sprites.size()) if g.pix else "none")
+	check(g.get_viewport().disable_3d, "  the 3D off under it")
+	g._garage()
+	await process_frame
+	check(g.pix == null and not g.get_viewport().disable_3d, "  back in the garage: 3D again")

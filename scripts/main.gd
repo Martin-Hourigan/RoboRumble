@@ -10,6 +10,8 @@ const Data = preload("res://scripts/data.gd")
 const Mech = preload("res://scripts/mech.gd")
 const UI = preload("res://scripts/ui.gd")
 const Update = preload("res://scripts/update.gd")
+const PixelView = preload("res://scripts/pixel_view.gd")
+const PixelMech = preload("res://scripts/pixel_mech.gd")
 const SAVE := "user://roborumble.json"
 const W := 960.0
 const H := 540.0
@@ -38,8 +40,13 @@ var fast := false
 var orient := "auto"  # auto (as it's held), portrait, landscape - the settings
 var settings_open := false
 var cam_look := Vector3.ZERO  # (where the camera's looking, smoothed)
-var cam_mode := "iso"  # orbit (round the fight), iso (high, flat, isometric), behind (over your mech's shoulder)
-const CAM_MODES := ["orbit", "iso", "behind"]
+var cam_mode := "pixel"  # orbit (round the fight), iso (high, flat, isometric), pixel (isometric pixel art), behind (over your mech's shoulder)
+const CAM_MODES := ["orbit", "iso", "pixel", "behind"]
+var pix = null  # (the pixel-art view, while it's on)
+var pix_layer: CanvasLayer
+var preview: Control  # (the garage: your mech in pixels)
+var prev_key := ""
+var prev_sprites := {}
 var fight_t := 0.0
 var result := ""
 var end_wait := 0.0
@@ -65,11 +72,19 @@ func _ready() -> void:
 	cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF  # (moved every frame itself)
 	add_child(cam)
 	cam.make_current()
+	pix_layer = CanvasLayer.new()
+	pix_layer.layer = 0
+	add_child(pix_layer)
 	var layer := CanvasLayer.new()
+	layer.layer = 1
 	add_child(layer)
 	ui = UI.new()
 	ui.paint = _draw_ui
 	layer.add_child(ui)
+	preview = UI.new()
+	preview.paint = _draw_preview
+	preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	layer.add_child(preview)
 	_load()
 	_apply_orientation()
 	_garage()
@@ -804,6 +819,39 @@ func _process(dt: float) -> void:
 			b[0].queue_free()
 			beams.erase(b)
 	_camera(dt)
+	_pixel_sync()
+
+
+## The pixel view: on over a fight when it's picked (and the 3D off under it).
+func _pixel_sync() -> void:
+	var want := cam_mode == "pixel" and mode in ["fight", "result"]
+	if want and pix == null:
+		pix = PixelView.new(self)
+		pix_layer.add_child(pix)
+	elif not want and pix != null:
+		pix.queue_free()
+		pix = null
+	get_viewport().disable_3d = want
+
+
+## The garage, with the pixel view picked: your mech as it'll look, both ways.
+func _draw_preview(ci: CanvasItem) -> void:
+	if mode != "garage" or cam_mode != "pixel" or settings_open:
+		return
+	var key := JSON.stringify(build)
+	if key != prev_key:
+		prev_key = key
+		prev_sprites = PixelMech.make(build)
+	var r := preview_rect()
+	var f := int(turn * 3.0) % 3
+	var sz := Vector2(PixelMech.SW, PixelMech.SH) * 2.0
+	ci.draw_texture_rect(prev_sprites.se[f], Rect2(r.position + Vector2(14, 20), sz), false)
+	ci.draw_texture_rect(prev_sprites.ne[f], Rect2(r.position + Vector2(r.size.x - 14 - sz.x, 20), sz), false)
+
+
+func preview_rect() -> Rect2:
+	var sr := stats_rect()
+	return Rect2(sr.position.x, sr.end.y + 8, sr.size.x, 128)
 
 
 func _camera(dt: float) -> void:
@@ -1079,6 +1127,9 @@ func _draw_garage(ci: CanvasItem) -> void:
 				ci.draw_rect(Rect2(r.get_center().x - sw * 1.6 + k * sw * 1.1, r.position.y + r.size.y * 0.55, sw, r.size.y * 0.3), Color(sch[k]))
 	# the numbers, on the right
 	var sr := stats_rect()
+	if cam_mode == "pixel":
+		panel(ci, preview_rect(), Color(0.12, 0.13, 0.18, 0.92), Color(0.4, 0.8, 0.75))
+		txt(ci, preview_rect().position + Vector2(12, 4), "PIXEL", Color(0.6, 1.0, 0.9), 12)
 	panel(ci, sr, Color(0.07, 0.08, 0.12, 0.85), Color(0.4, 0.8, 0.75))
 	var st := Data.stats(build)
 	var bars := [["ARMOUR", st.armour / 900.0], ["SPEED", st.speed / 13.0], ["FIREPOWER", st.firepower / 260.0], ["AIM", st.aim / 1.15]]
@@ -1168,7 +1219,7 @@ func _save() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses, "camera": cam_mode, "cam_v": 2, "orient": orient}))
+		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses, "camera": cam_mode, "cam_v": 3, "orient": orient}))
 
 
 func _load() -> void:
@@ -1194,8 +1245,10 @@ func _load() -> void:
 	orient = str(d.get("orient", "auto"))
 	if not orient in ORIENTS:
 		orient = "auto"
-	if int(d.get("cam_v", 1)) < 2:  # (iso became the default: everyone switched to it once)
-		cam_mode = "iso"
+	if int(d.get("cam_v", 1)) < 3:  # (the pixel view came in: everyone switched to it once)
+		cam_mode = "pixel"
+	if not cam_mode in CAM_MODES:
+		cam_mode = "pixel"
 	if not cam_mode in CAM_MODES:
 		cam_mode = "orbit"
 	losses = int(d.get("losses", 0))

@@ -104,3 +104,11 @@ An original game; no names, looks or parts lifted from any existing robot-battle
 - Layout functions use vs() and portrait():
   - Garage portrait: the mech up top, tabs in a 3-column grid, cards below, full-width FIGHT.
   - Fight HUD bars stacked in portrait. The camera keeps width in portrait.
+
+### v0.12 (Martin, 2026-12-11)
+- **PIXEL view** (camera mode; everyone switched to it once, cam_v 3).
+  - The same fight drawn as 2D isometric pixel art: pixel_view.gd is a SubViewportContainer with integer shrink 3, stepping to 2 when they are far apart. 3D is disabled under it.
+  - Sprites are painted from the parts by pixel_mech.gd: front and back views, 3 frames (idle plus 2 strides), flipped for the 4 facings, outlined, with a white hit-flash copy.
+  - Mechs face only the 4 iso ways (world axes); shots, beams, blade arcs (projected mesh), flashes, sparks, debris and missile trails go any way.
+  - Depth sorted by x+z.
+- The garage shows a PIXEL preview of your mech (both views) when the pixel camera is picked.
