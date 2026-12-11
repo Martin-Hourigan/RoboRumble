@@ -29,13 +29,14 @@ var beams: Array = []  # [node, life]
 var arcs: Array = []  # [node, material, life] - where a blade went
 var debris: Array = []
 var turn := 0.0
-var covers: Array = []  # the pillars and towers: [where, half its width]
+var covers: Array = []
+var env_res: Environment  # (the haze: off in the iso view)  # the pillars and towers: [where, half its width]
 var tab := 0  # (the garage: which part we're looking at)
 var cam: Camera3D
 var ui: Control
 var fast := false
 var cam_look := Vector3.ZERO  # (where the camera's looking, smoothed)
-var cam_mode := "orbit"  # orbit (round the fight), iso (high, flat, isometric), behind (over your mech's shoulder)
+var cam_mode := "iso"  # orbit (round the fight), iso (high, flat, isometric), behind (over your mech's shoulder)
 const CAM_MODES := ["orbit", "iso", "behind"]
 var fight_t := 0.0
 var result := ""
@@ -119,6 +120,7 @@ func _world() -> void:
 	e.fog_light_color = Color(0.5, 0.6, 0.75)
 	e.fog_density = 0.004
 	env.environment = e
+	env_res = e
 	add_child(env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation = Vector3(deg_to_rad(-55), deg_to_rad(35), 0)
@@ -465,6 +467,34 @@ func melee(m, g: Dictionary) -> void:
 		_flash(t.global_position + Vector3(0, 1.8, 0), Color(1.0, 0.9, 0.6), 0.9)
 
 
+## A laser charging: a ball of light growing at its muzzle (lighting up round
+## it), for as long as the charge takes.
+func charge_fx(m, g: Dictionary, time: float) -> void:
+	var col: Color = m.cols[2]
+	var ball := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sm.radial_segments = 6
+	sm.rings = 3
+	ball.mesh = sm
+	ball.material_override = _mat(col.lightened(0.4), true)
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ball.scale = Vector3.ONE * 0.05
+	g.muzzle.add_child(ball)
+	var l := _light(ball, col, 2.0, 0.5)
+	var t := 0.0
+	while t < time and is_instance_valid(ball):
+		await get_tree().process_frame
+		t += get_process_delta_time() * Engine.time_scale
+		var k := clampf(t / time, 0.0, 1.0)
+		ball.scale = Vector3.ONE * (0.05 + 0.45 * k * k) * (1.0 + 0.12 * sin(t * 60.0))
+		l.light_energy = 0.5 + 4.0 * k
+		l.omni_range = 2.0 + 4.0 * k
+	if is_instance_valid(ball):
+		ball.queue_free()
+
+
 ## A gun goes off: a shell (or a burst round, or a cannon round), a missile
 ## salvo, a beam.
 func fire(m, g: Dictionary) -> void:
@@ -484,8 +514,9 @@ func fire(m, g: Dictionary) -> void:
 				_impact(hit, d.damage, dir, m.cols[2])
 		"missile":
 			for k in d.salvo:
-				var v: Vector3 = (Vector3(0, 1, 0) * 8.0 + (aim - from).normalized() * d.speed * 0.4 + Vector3(rng.randf_range(-4, 4), 0, rng.randf_range(-4, 4)))
-				_shell(m, from, v, d, 3.5, true)
+				var flat := Vector3(aim.x - from.x, 0, aim.z - from.z).normalized()
+				var v: Vector3 = Vector3(0, 1, 0) * rng.randf_range(15.0, 19.0) + flat * d.speed * 0.25 + Vector3(rng.randf_range(-3, 3), 0, rng.randf_range(-3, 3))
+				_shell(m, from, v, d, 4.5, true)
 		"wave":  # the halberd's slash of energy: flat and wide, straight at them
 			var wdir: Vector3 = (aim - from).normalized().rotated(Vector3.UP, rng.randfn(0.0, err))
 			_shell(m, from, wdir * d.speed, d, 1.2, false)
@@ -602,9 +633,12 @@ func _physics_process(dt: float) -> void:
 			m.think(dt)
 	# the shots in the air
 	for s in shots.duplicate():
-		if s.homing and s.life < 3.2 and is_instance_valid(s.owner.target):  # missiles: up, then turning onto them
-			var want: Vector3 = (s.owner.target.global_position + Vector3(0, 1.5, 0) - s.pos).normalized() * s.def.speed
-			s.vel = s.vel.lerp(want, minf(1.0, dt * 2.5))
+		if s.homing and is_instance_valid(s.owner.target):  # missiles: straight up, slowing, then turning over and diving onto them
+			if s.life > 3.85:
+				s.vel.y -= 9.0 * dt  # (the climb runs out)
+			else:
+				var want: Vector3 = (s.owner.target.global_position + Vector3(0, 1.5, 0) - s.pos).normalized() * s.def.speed * 1.3
+				s.vel = s.vel.lerp(want, minf(1.0, dt * 2.0))
 		elif not s.homing and s.def.kind != "wave":
 			s.vel.y -= 2.0 * dt
 		var nxt: Vector3 = s.pos + s.vel * dt
@@ -773,6 +807,8 @@ func _camera(dt: float) -> void:
 	if mode == "faces":
 		return
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL if cam_mode == "iso" and mode != "garage" else Camera3D.PROJECTION_PERSPECTIVE
+	if env_res != null:
+		env_res.fog_enabled = not (cam_mode == "iso" and mode != "garage")  # (seen from far off, the haze washed it all out)
 	if mode == "garage":
 		turn += dt
 		if me != null and is_instance_valid(me):
@@ -792,7 +828,7 @@ func _camera(dt: float) -> void:
 	var sep := a.distance_to(b)
 	if cam_mode == "iso":  # high and flat: the whole fight, no perspective
 		cam.size = clampf(sep * 0.75 + 5.0, 8.0, 60.0)
-		cam.position = cam.position.lerp(mid + Vector3(-1.0, 1.15, 1.0).normalized() * 90.0, minf(1.0, dt * 3.0))
+		cam.position = cam.position.lerp(mid + Vector3(-1.0, 1.15, 1.0).normalized() * 45.0, minf(1.0, dt * 3.0))
 		cam.look_at(cam.position - Vector3(-1.0, 1.15, 1.0).normalized(), Vector3.UP)
 		return
 	var ang := fight_t * 0.12
@@ -1032,7 +1068,7 @@ func _save() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses, "camera": cam_mode}))
+		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses, "camera": cam_mode, "cam_v": 2}))
 
 
 func _load() -> void:
@@ -1054,7 +1090,9 @@ func _load() -> void:
 		build.chip = "skirmish"
 	build.scheme = int(build.scheme)
 	wins = int(d.get("wins", 0))
-	cam_mode = str(d.get("camera", "orbit"))
+	cam_mode = str(d.get("camera", "iso"))
+	if int(d.get("cam_v", 1)) < 2:  # (iso became the default: everyone switched to it once)
+		cam_mode = "iso"
 	if not cam_mode in CAM_MODES:
 		cam_mode = "orbit"
 	losses = int(d.get("losses", 0))

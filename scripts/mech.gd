@@ -27,6 +27,7 @@ var dash_t := 2.0
 var phase := 0.0
 var aim_k := 1.0
 var rng_phase := 0.0
+const LASER_CHARGE := 0.65  # (how long a laser charges before it fires)
 var energy := 100.0
 var max_energy := 100.0
 var flying := false
@@ -713,6 +714,12 @@ func think(dt: float) -> void:
 	# fire what's ready
 	for g in guns:
 		g.cd -= dt
+		if g.get("charging", 0.0) > 0.0:  # a laser charging: it goes off when it's full
+			g.charging -= dt
+			if g.charging <= 0.0 and is_instance_valid(target):
+				arena.fire(self, g)
+				g.cd = g.def.cool * rng.randf_range(0.95, 1.15)
+			continue
 		if g.def.kind == "melee":  # a blade: swing (or charge) when they're in reach
 			var reach_now: float = g.def.reach + (2.5 if g.def.get("charge", false) else 0.0)
 			if g.cd <= 0.0 and dist < reach_now:
@@ -726,10 +733,13 @@ func think(dt: float) -> void:
 		if g.cd <= 0.0 and dist < g.def.range * 1.15:
 			if g.def.kind != "missile" and arena.blocked(self):  # (something in the way: hold fire - missiles go over)
 				continue
-			if g.def.kind == "beam":  # (a laser draws on the energy)
+			if g.def.kind == "beam":  # (a laser draws on the energy - and charges first)
 				if energy < Data.COST.laser:
 					continue
 				energy -= Data.COST.laser
+				g.charging = LASER_CHARGE
+				arena.charge_fx(self, g, LASER_CHARGE)
+				continue
 			arena.fire(self, g)
 			if g.def.has("burst"):
 				g.left -= 1

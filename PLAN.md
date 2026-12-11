@@ -92,3 +92,8 @@ An original game; no names, looks or parts lifted from any existing robot-battle
   - Ducks behind the far side of the nearest pillar when reloading, low on energy, badly hurt, or under fire after taking damage.
   - Slides out sideways to get a clear shot.
   - Chip cover use: brawler 0, ace 0.3, skirmish 0.6, bulwark 0.8, marksman 1.
+
+### v0.10 (Martin, 2026-12-11)
+- **ISO** is the default (saves migrated once). The iso camera is at 45 m with the haze off in iso.
+- **Missiles** launch steeply, climb, then turn over and dive.
+- **Lasers** charge for 0.65 s (a growing ball of light at the muzzle) before firing.
