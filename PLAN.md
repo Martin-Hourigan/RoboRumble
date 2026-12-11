@@ -112,3 +112,15 @@ An original game; no names, looks or parts lifted from any existing robot-battle
   - Mechs face only the 4 iso ways (world axes); shots, beams, blade arcs (projected mesh), flashes, sparks, debris and missile trails go any way.
   - Depth sorted by x+z.
 - The garage shows a PIXEL preview of your mech (both views) when the pixel camera is picked.
+
+### v0.13 (Martin, 2026-12-12)
+- **SIDE-ON mode** (garage MODE button: SIDE-ON or 3D ARENA; side is the default, switched on once).
+  - Its OWN 2D platformer fight in scripts/side.gd (not the 3D sim): gravity, jumps, one-way girders, solid containers and barriers (cover), thrusters (legs.fly, energy), dashes, 90 s limit.
+  - AI: chip range, strafe, dash, fly, cover. Holds fire when the line is blocked (missiles exempt).
+  - Weapons from the parts: rifle, mg bursts, laser charge then beam, missiles climbing then diving, cannon lob with splash, halberd wave, sword/halberd overhead swing, lance lunge.
+  - Stage: a dusk cargo yard (parallax sky and city, cranes and sheds, lamps, girders, containers, hangar doors), painted once.
+  - Integer zoom 3x, stepping to 2x when far apart.
+- **Art** in scripts/side_art.gd: a FRESH design from Gunpla principles (small head, broad jutting chest, narrow waist, skirt armour, long legs with knee guards and flared shins, big pauldrons, backpack).
+  - Bodies in poses; arms painted per aim angle (32 steps, never rotated pixels); flipped to face left.
+  - tools/side_sheet.gd makes a sheet.
+- **UPDATE** now re-checks for the newest before downloading, and on returning to the app, so it no longer offers stale versions one at a time.

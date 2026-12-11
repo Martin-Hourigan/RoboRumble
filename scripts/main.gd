@@ -12,6 +12,8 @@ const UI = preload("res://scripts/ui.gd")
 const Update = preload("res://scripts/update.gd")
 const PixelView = preload("res://scripts/pixel_view.gd")
 const PixelMech = preload("res://scripts/pixel_mech.gd")
+const Side = preload("res://scripts/side.gd")
+const SideArt = preload("res://scripts/side_art.gd")
 const SAVE := "user://roborumble.json"
 const W := 960.0
 const H := 540.0
@@ -43,6 +45,10 @@ var cam_look := Vector3.ZERO  # (where the camera's looking, smoothed)
 var cam_mode := "pixel"  # orbit (round the fight), iso (high, flat, isometric), pixel (isometric pixel art), behind (over your mech's shoulder)
 const CAM_MODES := ["orbit", "iso", "pixel", "behind"]
 var pix = null  # (the pixel-art view, while it's on)
+var arena_mode := "side"  # side (the side-on fight, 2D) or arena (the 3D one)
+var side = null  # (the side-on fight, while it's on)
+var side_prev: Texture2D
+var update_then_get := false  # (UPDATE tapped: check for the newest, then get it)
 var pix_layer: CanvasLayer
 var preview: Control  # (the garage: your mech in pixels)
 var prev_key := ""
@@ -343,6 +349,9 @@ func choose(slot: String, id) -> void:
 # ── A fight ──────────────────────────────────────────────────────────────────
 
 func _fight() -> void:
+	if arena_mode == "side":
+		_side_fight()
+		return
 	_clear_fight()
 	if me != null:
 		me.queue_free()
@@ -361,7 +370,35 @@ func _fight() -> void:
 	Engine.time_scale = 1.0
 
 
+## The side-on fight: its own fight, drawn over everything.
+func _side_fight() -> void:
+	_clear_fight()
+	side = Side.new(self)
+	pix_layer.add_child(side)
+	side.begin(build.duplicate(true), Data.random_build(rng))
+	mode = "fight"
+	fight_t = 0.0
+	fast = false
+	result = ""
+	Engine.time_scale = 1.0
+
+
+## The side-on fight's over: res is win or lose.
+func side_over(res: String) -> void:
+	result = res
+	if res == "win":
+		wins += 1
+	else:
+		losses += 1
+	_save()
+	mode = "result"
+	end_wait = 1.0
+
+
 func _clear_fight() -> void:
+	if side != null:
+		side.queue_free()
+		side = null
 	for s in shots:
 		if is_instance_valid(s.node):
 			s.node.queue_free()
@@ -643,7 +680,7 @@ func _impact(hit: Dictionary, dmg: float, dir: Vector3, col: Color) -> void:
 
 
 func _physics_process(dt: float) -> void:
-	if mode == "garage":
+	if mode == "garage" or side != null:
 		return
 	fight_t += dt
 	for m in [me, foe]:
@@ -824,34 +861,57 @@ func _process(dt: float) -> void:
 
 ## The pixel view: on over a fight when it's picked (and the 3D off under it).
 func _pixel_sync() -> void:
-	var want := cam_mode == "pixel" and mode in ["fight", "result"]
+	var want := cam_mode == "pixel" and mode in ["fight", "result"] and side == null
 	if want and pix == null:
 		pix = PixelView.new(self)
 		pix_layer.add_child(pix)
 	elif not want and pix != null:
 		pix.queue_free()
 		pix = null
-	get_viewport().disable_3d = want
+	get_viewport().disable_3d = want or side != null
 
 
 ## The garage, with the pixel view picked: your mech as it'll look, both ways.
 func _draw_preview(ci: CanvasItem) -> void:
-	if mode != "garage" or cam_mode != "pixel" or settings_open:
+	if mode != "garage" or settings_open or not (cam_mode == "pixel" or arena_mode == "side"):
 		return
-	var key := JSON.stringify(build)
+	var key := JSON.stringify(build) + arena_mode
 	if key != prev_key:
 		prev_key = key
-		prev_sprites = PixelMech.make(build)
+		if arena_mode == "side":
+			side_prev = _side_preview(build)
+		else:
+			prev_sprites = PixelMech.make(build)
 	var r := preview_rect()
+	if arena_mode == "side":  # the side-on mech, standing, twice the size
+		var s2 := Vector2(SideArt.S, SideArt.S) * 2.0
+		ci.draw_texture_rect(side_prev, Rect2(r.get_center() - s2 * 0.5 + Vector2(0, -6), s2), false)
+		return
 	var f := int(turn * 3.0) % 3
 	var sz := Vector2(PixelMech.SW, PixelMech.SH) * 2.0
 	ci.draw_texture_rect(prev_sprites.se[f], Rect2(r.position + Vector2(14, 20), sz), false)
 	ci.draw_texture_rect(prev_sprites.ne[f], Rect2(r.position + Vector2(r.size.x - 14 - sz.x, 20), sz), false)
 
 
+func _side_preview(b: Dictionary) -> Texture2D:
+	var p = SideArt.painter(b)
+	var body: Image = p.body("stand", 0)
+	var sh: Vector2i = p.shoulder
+	var far: Image = p.arm(b.left if b.right != "halberd" else "grip", 0.15, true)
+	var near: Image = p.arm(b.right, 0.15, false)
+	var pd: Image = p.pauldron()
+	var S: int = SideArt.S
+	var im := Image.create(S, S, false, Image.FORMAT_RGBA8)
+	im.blend_rect(far, Rect2i(0, 0, S, S), sh - SideArt.PIVOT + Vector2i(-4, 0))
+	im.blend_rect(body, Rect2i(0, 0, S, S), Vector2i.ZERO)
+	im.blend_rect(near, Rect2i(0, 0, S, S), sh - SideArt.PIVOT)
+	im.blend_rect(pd, Rect2i(0, 0, S, S), sh - SideArt.PIVOT)
+	return ImageTexture.create_from_image(im)
+
+
 func preview_rect() -> Rect2:
 	var sr := stats_rect()
-	return Rect2(sr.position.x, sr.end.y + 8, sr.size.x, 128)
+	return Rect2(sr.position.x, sr.end.y + 8, sr.size.x, 150 if arena_mode == "side" else 128)
 
 
 func _camera(dt: float) -> void:
@@ -945,6 +1005,10 @@ func _input(e: InputEvent) -> void:
 				if card_rect(i, opts.size()).has_point(p):
 					choose(slot, opts[i])
 					return
+			if mode_rect().has_point(p):
+				arena_mode = "arena" if arena_mode == "side" else "side"
+				_save()
+				return
 			if fight_rect().has_point(p):
 				_fight()
 			elif cam_rect().has_point(p):
@@ -952,7 +1016,7 @@ func _input(e: InputEvent) -> void:
 			elif update_rect().has_point(p):
 				update_tap()
 		"fight":
-			if cam_rect().has_point(p):
+			if cam_rect().has_point(p) and side == null:
 				_cycle_cam()
 			elif fast_rect().has_point(p):
 				fast = not fast
@@ -1011,6 +1075,14 @@ func fight_rect() -> Rect2:
 	if portrait():
 		return Rect2(16, vs().y - 96, vs().x - 32, 76)
 	return Rect2(vs().x - 256, vs().y - 70, 242, 56)
+
+
+## Which fight: the side-on one or the 3D arena.
+func mode_rect() -> Rect2:
+	var f := fight_rect()
+	if portrait():
+		return Rect2(f.position.x, f.position.y - 52, f.size.x, 44)
+	return Rect2(f.position.x, f.position.y - 42, f.size.x, 34)
 
 
 func stats_rect() -> Rect2:
@@ -1127,9 +1199,9 @@ func _draw_garage(ci: CanvasItem) -> void:
 				ci.draw_rect(Rect2(r.get_center().x - sw * 1.6 + k * sw * 1.1, r.position.y + r.size.y * 0.55, sw, r.size.y * 0.3), Color(sch[k]))
 	# the numbers, on the right
 	var sr := stats_rect()
-	if cam_mode == "pixel":
+	if cam_mode == "pixel" or arena_mode == "side":
 		panel(ci, preview_rect(), Color(0.12, 0.13, 0.18, 0.92), Color(0.4, 0.8, 0.75))
-		txt(ci, preview_rect().position + Vector2(12, 4), "PIXEL", Color(0.6, 1.0, 0.9), 12)
+		txt(ci, preview_rect().position + Vector2(12, 4), "SIDE-ON" if arena_mode == "side" else "PIXEL", Color(0.6, 1.0, 0.9), 12)
 	panel(ci, sr, Color(0.07, 0.08, 0.12, 0.85), Color(0.4, 0.8, 0.75))
 	var st := Data.stats(build)
 	var bars := [["ARMOUR", st.armour / 900.0], ["SPEED", st.speed / 13.0], ["FIREPOWER", st.firepower / 260.0], ["AIM", st.aim / 1.15]]
@@ -1144,7 +1216,9 @@ func _draw_garage(ci: CanvasItem) -> void:
 	mid(ci, cam_rect().get_center().x, cam_rect().position.y + 7, "CAMERA: " + cam_mode.to_upper(), Color(1, 1, 1), 13)
 	panel(ci, update_rect(), Color(0.2, 0.3, 0.5, 0.85), Color(0.5, 0.65, 0.85))
 	mid(ci, update_rect().get_center().x, update_rect().position.y + 7, update_label(), Color(1, 1, 1), 13)
-	txt(ci, Vector2(vs().x - 16, fight_rect().position.y - 18), "V" + Update.current(), Color(0.85, 0.85, 0.9), 12, true)
+	panel(ci, mode_rect(), Color(0.2, 0.32, 0.3, 0.92), Color(0.5, 0.9, 0.8))
+	mid(ci, mode_rect().get_center().x, mode_rect().position.y + (8 if portrait() else 7), "MODE: " + ("SIDE-ON" if arena_mode == "side" else "3D ARENA"), Color(1, 1, 1), 18 if portrait() else 15)
+	txt(ci, Vector2(vs().x - 16, mode_rect().position.y - 18), "V" + Update.current(), Color(0.85, 0.85, 0.9), 12, true)
 	panel(ci, settings_rect(), Color(0.25, 0.25, 0.3, 0.85), Color(0.6, 0.6, 0.7))
 	mid(ci, settings_rect().get_center().x, settings_rect().position.y + 7, "SETTINGS", Color(1, 1, 1), 13)
 	if settings_open:  # the settings: which way the screen goes
@@ -1183,8 +1257,9 @@ func _about(slot: String, id) -> String:
 
 
 func _draw_fight(ci: CanvasItem) -> void:
+	var pair := [side.me, side.foe] if side != null else [me, foe]
 	for k in 2:
-		var m = me if k == 0 else foe
+		var m = pair[k]
 		if m == null or not is_instance_valid(m):
 			continue
 		var x := 20.0 if k == 0 else vs().x * 0.5 + 60.0
@@ -1203,8 +1278,9 @@ func _draw_fight(ci: CanvasItem) -> void:
 	if mode == "fight":
 		panel(ci, fast_rect(), Color(0.2, 0.25, 0.35, 0.9), Color(0.5, 0.6, 0.75))
 		mid(ci, fast_rect().get_center().x, fast_rect().position.y + 11, "x2" if fast else ">>", Color(1, 1, 1), 22)
-		panel(ci, cam_rect(), Color(0.2, 0.25, 0.35, 0.9), Color(0.5, 0.6, 0.75))
-		mid(ci, cam_rect().get_center().x, cam_rect().position.y + 12, cam_mode.to_upper(), Color(1, 1, 1), 18)
+		if side == null:
+			panel(ci, cam_rect(), Color(0.2, 0.25, 0.35, 0.9), Color(0.5, 0.6, 0.75))
+			mid(ci, cam_rect().get_center().x, cam_rect().position.y + 12, cam_mode.to_upper(), Color(1, 1, 1), 18)
 	if mode == "result":
 		var win := result == "win"
 		mid(ci, vs().x * 0.5, vs().y * 0.5 - 70, "VICTORY!" if win else "DESTROYED", Color(0.5, 1.0, 0.6) if win else Color(1.0, 0.45, 0.4), 60)
@@ -1219,7 +1295,7 @@ func _save() -> void:
 		return
 	var f := FileAccess.open(SAVE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses, "camera": cam_mode, "cam_v": 3, "orient": orient}))
+		f.store_string(JSON.stringify({"build": build, "wins": wins, "losses": losses, "camera": cam_mode, "cam_v": 3, "arena": arena_mode, "orient": orient}))
 
 
 func _load() -> void:
@@ -1243,6 +1319,7 @@ func _load() -> void:
 	wins = int(d.get("wins", 0))
 	cam_mode = str(d.get("camera", "iso"))
 	orient = str(d.get("orient", "auto"))
+	arena_mode = str(d.get("arena", "side"))
 	if not orient in ORIENTS:
 		orient = "auto"
 	if int(d.get("cam_v", 1)) < 3:  # (the pixel view came in: everyone switched to it once)
@@ -1255,6 +1332,11 @@ func _load() -> void:
 
 
 # ── Updates (phones) ─────────────────────────────────────────────────────────
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_RESUMED and OS.has_feature("mobile") and update_state != "downloading":
+		_check_update()  # (back in the game: anything newer since?)
+
 
 func _check_update() -> void:
 	if http == null:
@@ -1277,6 +1359,13 @@ func _on_release(result_code: int, code: int, _headers: PackedStringArray, body:
 	update_url = rel.url
 	update_page = rel.page
 	update_state = "new" if Update.newer(update_tag, Update.current()) else "latest"
+	if update_then_get and update_state == "new":
+		update_then_get = false
+		if OS.get_name() == "Android":
+			_download_update()
+		else:
+			OS.shell_open(update_page)
+	update_then_get = false
 	if update_state == "latest" and update_asked:
 		update_note = 2.0
 	update_asked = false
@@ -1324,11 +1413,9 @@ func update_label() -> String:
 
 func update_tap() -> void:
 	match update_state:
-		"new", "download_failed":
-			if OS.get_name() == "Android":
-				_download_update()
-			else:
-				OS.shell_open(update_page)
+		"new", "download_failed":  # (check again first: newer ones may have come out since)
+			update_then_get = true
+			_check_update()
 		"ready":
 			Update.install()
 		"checking", "downloading":

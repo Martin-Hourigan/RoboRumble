@@ -2,7 +2,7 @@ extends "res://tests/suite.gd"
 ## ROBO RUMBLE checks: godot --headless --path . --script res://tests/robo.gd [-- parts,fight]
 
 const Data = preload("res://scripts/data.gd")
-const SECTIONS := ["parts", "fight", "pixel"]
+const SECTIONS := ["parts", "fight", "pixel", "side"]
 var g
 
 
@@ -44,6 +44,7 @@ func _parts() -> void:
 func _fight() -> void:
 	g.build.right = "sword"
 	g.build.left = "rifle"
+	g.arena_mode = "arena"
 	g._fight()
 	Engine.time_scale = 8.0
 	Engine.physics_ticks_per_second = 480
@@ -74,6 +75,7 @@ func _pixel() -> void:
 	check(ok, "every part paints in pixels, all four ways")
 	g._garage()
 	g.cam_mode = "pixel"
+	g.arena_mode = "arena"
 	g._fight()
 	Engine.time_scale = 4.0
 	var t := 0.0
@@ -86,3 +88,40 @@ func _pixel() -> void:
 	g._garage()
 	await process_frame
 	check(g.pix == null and not g.get_viewport().disable_3d, "  back in the garage: 3D again")
+
+
+## The side-on fight: every part paints; a fight runs to the end.
+func _side() -> void:
+	var SA = load("res://scripts/side_art.gd")
+	var ok := true
+	for slot in Data.SLOTS:
+		for id in Data.options(slot):
+			var b := Data.default_build()
+			b[slot] = id
+			var p = SA.painter(b)
+			for pose in ["stand", "run", "jump", "boost"]:
+				ok = ok and p.body(pose, 1).get_width() == SA.S
+			ok = ok and p.arm(str(b.right), 0.4, false).get_width() == SA.S and p.pauldron() != null
+	check(ok, "every part paints side-on")
+	g._garage()
+	g.arena_mode = "side"
+	g.build.right = "rifle"
+	g._fight()
+	check(g.side != null and g.mode == "fight", "a side-on fight starts")
+	Engine.time_scale = 8.0
+	Engine.physics_ticks_per_second = 480
+	Engine.max_physics_steps_per_frame = 64
+	var t := 0.0
+	var shot := false
+	while g.mode == "fight" and t < 100.0:
+		await physics_frame
+		t += 1.0 / 60.0
+		shot = shot or not g.side.shots.is_empty() or not g.side.beams.is_empty()
+	Engine.time_scale = 1.0
+	Engine.physics_ticks_per_second = 60
+	check(shot, "  they shoot")
+	check(g.mode == "result" and g.result in ["win", "lose"], "  it ends with one blown up (%.0f s)" % t, g.result)
+	g._garage()
+	await process_frame
+	await process_frame
+	check(g.side == null and not g.get_viewport().disable_3d, "  back to the garage")
